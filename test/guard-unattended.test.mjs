@@ -53,7 +53,10 @@ test("modo desatendido: fase de tests y de implementación con agentes separados
   writeFileSync(agent, `import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 const prompt = readFileSync(0, "utf8");
 if (prompt.includes("Escribe SOLO tests")) { mkdirSync("test", { recursive: true }); writeFileSync("test/sum.test.mjs", ${JSON.stringify(SUM_TESTS)}); }
-else { mkdirSync("src", { recursive: true }); writeFileSync("src/sum.mjs", ${JSON.stringify(SUM_IMPL)}); }
+else {
+  mkdirSync("src", { recursive: true }); writeFileSync("src/sum.mjs", ${JSON.stringify(SUM_IMPL)});
+  const t = "spec/1-sum/tasks.md"; writeFileSync(t, readFileSync(t, "utf8").replace(/^(\\s*[-*]) \\[ \\]/gm, "$1 [x]"));
+}
 `);
   const r = sh(dir, process.execPath, [".harness/orchestrator.mjs"], "");
   assert.notEqual(r.status, 0, "sin HARNESS_AGENT_CMD falla");

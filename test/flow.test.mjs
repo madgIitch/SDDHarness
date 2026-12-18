@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { makeRepo, addFeatures, approveFeature, fillInterview, fillCritique, spec, orch, git, write, read, readJson, exists, FEATURE, SUM_TESTS, SUM_IMPL, node, BIN } from "./helpers.mjs";
+import { makeRepo, addFeatures, approveFeature, fillInterview, fillCritique, markTasks, spec, orch, git, write, read, readJson, exists, FEATURE, SUM_TESTS, SUM_IMPL, node, BIN } from "./helpers.mjs";
 
 test("init crea harness, memoria, gitignore, hook y HARNESS.md gestionado; doctor en verde", () => {
   const dir = makeRepo();
@@ -191,6 +191,13 @@ test("flujo test-first completo: rojo, congelado, verify, revisión del diff y d
   assert.deepEqual(Object.keys(f.frozen_tests), ["test/sum.test.mjs"]);
   assert.ok(exists(dir, ".harness/frozen/1.json"), "copia congelada en JSON, invisible para el runner de tests");
 
+  // tasks-complete: sin marcar las tareas, --verify no pasa (y dice cuáles faltan).
+  write(dir, "src/sum.mjs", SUM_IMPL);
+  let v = orch(dir, "--verify", "1");
+  assert.notEqual(v.status, 0);
+  assert.match(v.out, /Gate fallido: tasks-complete[\s\S]*Tareas sin marcar[\s\S]*\[1\/R1\]/);
+  markTasks(dir, FEATURE);
+
   // El implementador "ajusta" el test: lo pilla el gate frozen-tests.
   write(dir, "src/sum.mjs", SUM_IMPL);
   write(dir, "test/sum.test.mjs", SUM_TESTS.replace("5)", "5); assert.ok(true)"));
@@ -256,6 +263,7 @@ test("repo con varios lenguajes: test-cmd por tipo de fichero, rojo correcto y g
   r = spec(dir, "tests-ready", "1");
   assert.equal(r.status, 0, r.out);
 
+  markTasks(dir, FEATURE);
   // Implementación mal hecha: la suite del repo pasa (no ve los tests), pero el gate acceptance los ejecuta.
   write(dir, "src/sum.mjs", SUM_IMPL.replace("a + b", "a - b"));
   r = orch(dir, "--verify", "1");
@@ -292,6 +300,19 @@ test("feature empezada con una versión anterior (sin start_commit): usa el comm
   git(dir, "add", "-A"); git(dir, "commit", "-qm", "tests commiteados");
   const r = spec(dir, "tests-ready", "1");
   assert.equal(r.status, 0, r.out);
+});
+
+test("un gate sin cmd que no es integrado falla con un mensaje claro (antes: run(undefined) sin salida)", () => {
+  const dir = makeRepo();
+  const cfg = readJson(dir, ".harness/gates.config.json");
+  cfg.gates.unshift({ name: "gate-fantasma", blocking: true });
+  write(dir, ".harness/gates.config.json", JSON.stringify(cfg, null, 2) + "\n");
+  git(dir, "add", "-A"); git(dir, "commit", "-qm", "gate fantasma");
+  addFeatures(dir, [{ ...FEATURE, sdd: false, spec_approved: true }]);
+  const r = orch(dir, "--verify", "1");
+  assert.notEqual(r.status, 0);
+  assert.match(r.out, /El gate "gate-fantasma" no tiene "cmd" y no es un gate integrado/);
+  assert.match(node(dir, BIN, "doctor").out, /gate gate-fantasma: sin "cmd"/);
 });
 
 test("tests-ready rechaza tests que ya pasan sin implementación", () => {

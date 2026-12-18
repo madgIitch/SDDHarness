@@ -67,7 +67,7 @@ Solo cuando el dev lo pide. Ambas conservan entrevista y spec y salen de la cola
 
 ## Gates
 
-Configurados en `.harness/gates.config.json`:
+Configurados en `.harness/gates.config.json`. Los integrados (`diff-scope`, `tasks-complete`, `acceptance`, `frozen-tests`) van solo con su nombre. Un gate propio del repo va como `cmd` (p. ej. `node scripts/mi-gate.mjs`), **nunca editando `.harness/gates.mjs`**: los scripts del harness se regeneran en cada upgrade.
 
 {{GATES}}
 
