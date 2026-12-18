@@ -75,6 +75,19 @@ test("detectGates usa los scripts y el gestor de paquetes del repo (pnpm + vites
   writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { typecheck: "tsc --noEmit", lint: "eslint .", test: "vitest run" }, devDependencies: { vitest: "^3" } }));
   writeFileSync(join(dir, "pnpm-lock.yaml"), "");
   const { config } = detectGates(dir);
-  assert.deepEqual(config.gates.map((g) => g.cmd ?? g.name), ["corepack pnpm run typecheck", "corepack pnpm run lint", "corepack pnpm test", "diff-scope"]);
+  assert.deepEqual(config.gates.map((g) => g.cmd ?? g.name), ["corepack pnpm run typecheck", "corepack pnpm run lint", "corepack pnpm test", "diff-scope", "tasks-complete"]);
   assert.equal(config.testFileCmd, "corepack pnpm exec vitest run {files}");
+});
+
+test("upgrade guarda aparte los cambios hechos a mano en los scripts del harness antes de sustituirlos", () => {
+  const dir = makeRepo();
+  write(dir, ".harness/gates.mjs", read(dir, ".harness/gates.mjs") + "\nexport function tasksCompleteGateLocal() {}\n");
+  const r = node(dir, BIN, "upgrade");
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /cambios locales en el harness guardados[\s\S]*gates\.mjs/);
+  assert.match(read(dir, ".harness/local-changes/gates.mjs"), /tasksCompleteGateLocal/);
+  assert.doesNotMatch(read(dir, ".harness/gates.mjs"), /tasksCompleteGateLocal/);
+  assert.ok(exists(dir, ".harness/MANIFEST.json"));
+  const again = node(dir, BIN, "upgrade");
+  assert.doesNotMatch(again.out, /cambios locales/, "sin cambios nuevos, no vuelve a avisar");
 });

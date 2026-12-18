@@ -82,3 +82,9 @@ export const SUM_IMPL = `export function sum(a, b) {
   return a + b;
 }
 `;
+
+// Marca [x] todas las tareas del spec, como haría el implementador.
+export function markTasks(dir, f) {
+  const p = `spec/${f.id}-${f.name}/tasks.md`;
+  write(dir, p, read(dir, p).replace(/^(\s*[-*]) \[ \]/gm, "$1 [x]"));
+}

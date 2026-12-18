@@ -5,7 +5,7 @@
 //   npx -y github:madgIitch/SDDHarness doctor    # diagnóstico, no cambia nada
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { install, VERSION, INSTALL_CMD } from "../lib/install.mjs";
+import { install, VERSION, INSTALL_CMD, BUILTIN_GATES } from "../lib/install.mjs";
 import { STATUSES, ACTIVE } from "../harness/common.mjs";
 import { sounds } from "../lib/sounds.mjs";
 
@@ -37,6 +37,7 @@ function doctor() {
     for (const g of cfg.gates ?? []) {
       if (/--format\s+unix/.test(g.cmd ?? "")) issues.push(`gate ${g.name}: '--format unix' no existe en ESLint 9 (upgrade lo arregla)`);
       if (/TODO/.test(g.cmd ?? "")) issues.push(`gate ${g.name}: comando sin definir`);
+      if (!g.cmd && !BUILTIN_GATES.includes(g.name)) issues.push(`gate ${g.name}: sin "cmd" y no es integrado (${BUILTIN_GATES.join(", ")}): fallará siempre en --verify`);
     }
     const perGlob = Object.entries(cfg.testFileCmds ?? {});
     if (!cfg.testFileCmd && !perGlob.length) issues.push('Sin comando de tests por fichero: el rojo de test-first usa la suite entera (spec.mjs test-cmd)');
