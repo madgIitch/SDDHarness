@@ -267,6 +267,33 @@ test("repo con varios lenguajes: test-cmd por tipo de fichero, rojo correcto y g
   assert.match(read(dir, "progress/review_sum.md"), /- \[x\] acceptance/);
 });
 
+test("tests-ready encuentra los tests aunque se hayan commiteado después de start (p. ej. con un upgrade)", () => {
+  const dir = makeRepo();
+  addFeatures(dir, [FEATURE]);
+  approveFeature(dir, FEATURE);
+  spec(dir, "start", "1");
+  write(dir, "test/sum.test.mjs", SUM_TESTS);
+  git(dir, "add", "-A"); git(dir, "commit", "-qm", "chore: upgrade (con git add -A)");
+  write(dir, "docs/nota.md", "otro commit encima\n");
+  git(dir, "add", "-A"); git(dir, "commit", "-qm", "chore: otro commit");
+  let r = spec(dir, "tests-ready", "1");
+  assert.equal(r.status, 0, r.out);
+  assert.deepEqual(Object.keys(readJson(dir, "spec.json").features[0].frozen_tests), ["test/sum.test.mjs"]);
+});
+
+test("feature empezada con una versión anterior (sin start_commit): usa el commit de su approve", () => {
+  const dir = makeRepo();
+  addFeatures(dir, [FEATURE]);
+  approveFeature(dir, FEATURE);
+  spec(dir, "start", "1");
+  const s = readJson(dir, "spec.json"); delete s.features[0].start_commit; write(dir, "spec.json", JSON.stringify(s, null, 2) + "\n");
+  git(dir, "add", "-A"); git(dir, "commit", "-qm", "estado");
+  write(dir, "test/sum.test.mjs", SUM_TESTS);
+  git(dir, "add", "-A"); git(dir, "commit", "-qm", "tests commiteados");
+  const r = spec(dir, "tests-ready", "1");
+  assert.equal(r.status, 0, r.out);
+});
+
 test("tests-ready rechaza tests que ya pasan sin implementación", () => {
   const dir = makeRepo();
   addFeatures(dir, [FEATURE]);
