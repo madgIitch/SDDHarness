@@ -3,6 +3,7 @@ import { writeFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { loadSpec, saveSpec, feature, commit, pendingDeps, otherActive } from "./common.mjs";
 import { readInterview, writeInterview, renderInterview, interviewPath, answersHash, ADV_PLACEHOLDER } from "./interview.mjs";
 import { testsReady as checkTestsReady, restoreFrozen, clearFrozen, reqTag } from "./testfirst.mjs";
+import { prepareCritique, validateCritique, critiquePath, acceptanceHash } from "./critique.mjs";
 
 const SPECDIR = "spec";
 export const DIMENSIONS = ["data_model", "error_states", "edge_cases", "auth_secrets", "external_contracts", "ui_states", "rollback_compat", "tests"];
@@ -46,7 +47,7 @@ function dimList(intv, dims) {
 }
 
 // Spec aprobado → spec/<id>-<name>/{requirements,design,tasks}.md
-function writeSpecFolder(f, intv) {
+function writeSpecFolder(f, intv, crit) {
   const dir = `${SPECDIR}/${f.id}-${f.name}`;
   mkdirSync(dir, { recursive: true });
   const meta = `- name: \`${f.name}\` · priority: ${f.priority ?? "-"} · sdd: ${f.sdd === false ? "false" : "true"} · test-first: ${f.test_first ? "sí" : "no"}\n- aprobado por: ${f.approved_by} · ${f.approved_at}`;
@@ -62,7 +63,7 @@ function writeSpecFolder(f, intv) {
   const dd = dimList(intv, ["data_model", "external_contracts", "edge_cases", "ui_states"]);
   if (dd.length) des.push("## Enfoque", "", ...dd, "");
   if (intv?.answers && Object.keys(intv.answers).length) des.push("## Decisiones de la entrevista", "", ...Object.entries(intv.answers).map(([k, v]) => `- **${k}:** ${v}`), "");
-  if (intv?.adversarial?.items?.length) des.push("## Revisión adversarial (ambigüedades y suposiciones)", "", ...intv.adversarial.items.map((i) => `- ${i}`), "");
+  if (crit?.items?.length) des.push(`## Crítica adversarial (ronda ${crit.rounds})`, "", ...crit.items.map((i) => `- ${i}`), "");
   writeFileSync(`${dir}/design.md`, des.join("\n") + "\n");
 
   const tk = [`# ${f.id} · ${f.title} — Tareas`, ""];
@@ -87,7 +88,7 @@ function appendOnce(path, marker, lines) {
 }
 
 // Cada aprobación alimenta docs/ con contexto durable.
-function writeDocsFromSpec(f, intv) {
+function writeDocsFromSpec(f, intv, crit) {
   const marker = `<!-- harness:${f.id} -->`;
   const title = f.title ?? f.name ?? f.id;
   const scope = (f.scope ?? []).map((s) => `  - \`${s}\``);
@@ -95,7 +96,7 @@ function writeDocsFromSpec(f, intv) {
   appendOnce("docs/ARCHITECTURE.md", marker, [marker, `## ${f.id} · ${title}`, "", f.description ?? "", "", "### Scope aprobado", "",
     ...(scope.length ? scope : ["  - (sin scope declarado)"]), "", ...(approach.length ? ["### Contexto técnico", "", ...approach, ""] : [])]);
   const decisions = dimList(intv, ["auth_secrets", "rollback_compat", "tests"]);
-  const assumptions = (intv?.adversarial?.items ?? []).filter((i) => i.startsWith("⚠️")).map((i) => `- ${i}`);
+  const assumptions = (crit?.assumptions ?? []).map((i) => `- ${i}`);
   appendOnce("docs/DECISIONS.md", marker, [marker, `## ${new Date().toISOString().slice(0, 10)} · ${f.id} aprobado`, "",
     `Contexto: se aprobó el spec \`${f.id}\` (${title}).`, "",
     ...(decisions.length ? ["Decisiones registradas:", "", ...decisions, ""] : ["Decisión: implementar según el spec aprobado.", ""]),
@@ -111,9 +112,10 @@ function interview(id) {
   const path = interviewPath(f);
   if (existsSync(path)) { console.log(`La entrevista ya existe: ${path} (no se sobrescribe). Edítala y corre: spec.mjs answer ${id}`); return; }
   const dimensions = Object.fromEntries(DIMENSIONS.map((d) => [d, { addressed: false, question: DIM_PROMPTS[d] }]));
-  writeInterview(f, renderInterview(f, { dimensions, scope: f.scope ?? [], acceptance: f.acceptance ?? [], adversarialRaw: ADV_PLACEHOLDER }));
+  writeInterview(f, renderInterview(f, { dimensions, scope: f.scope ?? [], acceptance: f.acceptance ?? [] }));
   console.log(`Plantilla creada en ${path}.`);
-  console.log(`Rellénala (pregunta concreta y **R:** por dimensión; pasa a ✅ las cubiertas), haz la revisión adversarial y corre: spec.mjs answer ${id}`);
+  console.log(`Rellénala con el dev (pregunta concreta y **R:** por dimensión; ✅ en las cubiertas; scope y acceptance testables).`);
+  console.log(`Después: spec.mjs critique ${id} → crítica con contexto limpio (subagente sdd-spec-critic) → spec.mjs answer ${id}`);
 }
 
 // Valida la entrevista editada. Una dimensión cuenta como cubierta si está en ✅ o tiene respuesta **R:**.
@@ -146,15 +148,39 @@ function answer(id) {
   }
   if (!acceptance.length) throw new Error(`Falta "Acceptance propuesto" en ${interviewPath(f)}.`);
   if (!scope.length) throw new Error(`Falta "Scope propuesto" en ${interviewPath(f)}.`);
-  if (spec.rules.adversarial_review && !prior.adversarial.ok) {
-    console.log(`Feature ${id}: dimensiones cubiertas, pero falta cerrar la revisión adversarial en ${interviewPath(f)}:`);
-    (prior.adversarial.pending.length ? prior.adversarial.pending : ["(sección vacía)"]).forEach((p) => console.log(`  - ${p}`));
-    console.log("Hazla con contexto limpio (rol .harness/roles/spec-critic.md) y marca cada punto con ✅ (resuelta) o ⚠️ (suposición).");
-    return;
+  if (spec.rules.adversarial_review) {
+    const crit = validateCritique(f, acceptance);
+    if (!crit.ok) {
+      console.log(`Feature ${id}: dimensiones cubiertas, pero la crítica adversarial no está lista:`);
+      crit.problems.forEach((p) => console.log(`  - ${p}`));
+      console.log(crit.exists && !crit.stale
+        ? `Completa ${critiquePath(f)} (lo hace el crítico con contexto limpio; las decisiones abiertas, el dev).`
+        : `Corre: node .harness/spec.mjs critique ${id}  y lanza el subagente sdd-spec-critic (o una sesión nueva con .harness/roles/spec-critic.md). No la escribas tú: tú redactaste el acceptance.`);
+      return;
+    }
   }
   f.acceptance = acceptance; f.scope = scope; f.status = "spec_ready";
   saveSpec(spec);
   console.log(`Feature ${id} → spec_ready. El dev la aprueba con: spec.mjs approve ${id}`);
+}
+
+// Prepara la crítica adversarial del acceptance actual (archiva la ronda anterior si el acceptance cambió).
+function critique(id) {
+  const spec = loadSpec();
+  const f = feature(spec, id);
+  refuseParked(f);
+  if (f.sdd === false) { console.log(`Feature ${id} es sdd:false: sin crítica.`); return; }
+  const prior = readInterview(f);
+  if (!prior.md) throw new Error(`No existe ${interviewPath(f)}. Corre antes: spec.mjs interview ${id}`);
+  const acceptance = parseNumberedSection(prior.md, "Acceptance propuesto");
+  if (!acceptance.length) throw new Error(`Falta "Acceptance propuesto" en ${interviewPath(f)}: no hay nada que criticar.`);
+  const res = prepareCritique(f, acceptance);
+  if (res.archived) console.log(`El acceptance cambió: la ronda anterior queda en ${res.archived}.`);
+  console.log(res.created ? `Plantilla de crítica en ${res.path} (R1…R${acceptance.length}).` : `La crítica de este acceptance ya existe: ${res.path}.`);
+  console.log("Lánzala con CONTEXTO LIMPIO, no la escribas tú:");
+  console.log(`  - Claude Code: usa el subagente sdd-spec-critic con la feature ${id}.`);
+  console.log("  - Otros agentes: sesión nueva con el prompt de .harness/roles/spec-critic.md.");
+  console.log(`Las ambigüedades abiertas (❓) las decide el dev. Si eso cambia el acceptance, repite: spec.mjs critique ${id}`);
 }
 
 // Una feature apartada o pospuesta no se toca con answer / force-ready: primero unshelve / unpostpone.
@@ -181,17 +207,27 @@ function approve(id) {
   const spec = loadSpec();
   const f = feature(spec, id);
   const by = process.env.USER || process.env.USERNAME || "dev";
-  let intv = null;
+  let intv = null, crit = null;
   if (f.sdd !== false) {
     if (f.status !== "spec_ready") throw new Error(`Feature ${id} debe estar en spec_ready (está en ${f.status}). Completa la entrevista.`);
     intv = readInterview(f);
+    crit = validateCritique(f, f.acceptance);
+    if (spec.rules.adversarial_review && !crit.ok && !f.manual_spec_ready) {
+      throw new Error(`La crítica adversarial no es válida para el acceptance actual:\n  - ${crit.problems.join("\n  - ")}\nRepite: spec.mjs critique ${id} → crítico con contexto limpio → spec.mjs answer ${id}`);
+    }
     f.answers_hash = answersHash(intv.answers);
+    if (crit.exists) { f.critique_hash = acceptanceHash(f.acceptance); f.critique_rounds = crit.rounds; }
+    // El dev es el último filtro: ve lo que aprueba.
+    console.log(`Crítica adversarial: ${crit.exists ? `ronda ${crit.rounds}, ${crit.items.length} punto(s)` : "no hay"}${f.manual_spec_ready ? " (spec_ready por override manual)" : ""}.`);
+    if (crit.assumptions.length) { console.log("Suposiciones que apruebas:"); crit.assumptions.forEach((a) => console.log(`  ${a}`)); }
   }
   f.test_first = f.sdd !== false && spec.rules.test_first === true;
   Object.assign(f, { spec_approved: true, approved_by: by, approved_at: new Date().toISOString() });
   saveSpec(spec);
-  const dir = writeSpecFolder(f, intv);
-  writeDocsFromSpec(f, intv);
+  const dir = writeSpecFolder(f, intv, crit);
+  writeDocsFromSpec(f, intv, crit);
+  // La crítica se guarda en el spec durable (las entrevistas no se versionan).
+  if (crit?.exists) writeFileSync(`${dir}/critique.md`, readFileSync(critiquePath(f), "utf8"));
   commit(["spec.json", dir, "docs"], `spec: approve #${f.id} ${f.name}`);
   console.log(`Feature ${id} aprobada por ${by}. Spec durable en ${dir}/ (requirements, design, tasks).`);
   console.log(`Para empezar: node .harness/spec.mjs start ${id}`);
@@ -314,11 +350,11 @@ function unpostpone(id) {
   console.log(`Feature ${id} reactivada → ${f.status}.`);
 }
 
-const USAGE = 'Uso: node .harness/spec.mjs <interview|answer|force-ready|approve|start|tests-ready|restore-tests|done|unshelve|unpostpone> <id>  |  done <id> [--sin-revision]  |  shelve <id> "motivo"  |  postpone <id> "disparador"';
+const USAGE = 'Uso: node .harness/spec.mjs <interview|critique|answer|force-ready|approve|start|tests-ready|restore-tests|done|unshelve|unpostpone> <id>  |  done <id> [--sin-revision]  |  shelve <id> "motivo"  |  postpone <id> "disparador"';
 const isMain = process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, "/").split("/").pop());
 if (isMain) {
   const [cmd, id, ...rest] = process.argv.slice(2);
-  const cmds = { interview, answer, "force-ready": forceReady, approve, start, "tests-ready": testsReadyCmd, "restore-tests": restoreTests,
+  const cmds = { interview, critique, answer, "force-ready": forceReady, approve, start, "tests-ready": testsReadyCmd, "restore-tests": restoreTests,
     done: (x) => done(x, rest), shelve: (x) => shelve(x, rest.join(" ")), unshelve, postpone: (x) => postpone(x, rest.join(" ")), unpostpone };
   if (!cmds[cmd] || !id) { console.log(USAGE); process.exit(1); }
   try { cmds[cmd](id); } catch (e) { console.error(`❌ ${e.message}`); process.exit(1); }

@@ -7,6 +7,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { install, VERSION, INSTALL_CMD } from "../lib/install.mjs";
 import { STATUSES, ACTIVE } from "../harness/common.mjs";
+import { sounds } from "../lib/sounds.mjs";
 
 const root = process.cwd();
 const [cmd = "help"] = process.argv.slice(2);
@@ -43,6 +44,8 @@ function doctor() {
   for (const l of [".harness/logs/", ".harness/frozen/", ".harness/harness-state.json"]) if (!gi.includes(l)) issues.push(`.gitignore sin ${l}`);
   const settings = existsSync(at(".claude/settings.json")) ? readFileSync(at(".claude/settings.json"), "utf8") : "";
   if (!settings.includes(".harness/hooks/guard.mjs")) issues.push("Hook guard de Claude Code no instalado (upgrade lo añade)"); else ok.push("hook guard instalado");
+  const agents = ["spec-critic", "test-author", "diff-reviewer"].filter((r) => !existsSync(at(`.claude/agents/sdd-${r}.md`)));
+  if (agents.length) issues.push(`Faltan subagentes de Claude Code: ${agents.map((r) => `sdd-${r}`).join(", ")} (upgrade los añade)`); else ok.push("subagentes sdd-* instalados");
   if (existsSync(at("HARNESS.md")) && !readFileSync(at("HARNESS.md"), "utf8").includes("sddharness:managed")) issues.push("HARNESS.md antiguo (no gestionado): upgrade lo guarda en docs/HARNESS.legacy.md");
 
   if (existsSync(at("spec.json"))) {
@@ -74,6 +77,15 @@ try {
   if (cmd === "init") runInstall("init");
   else if (cmd === "upgrade" || cmd === "--force") runInstall("upgrade");
   else if (cmd === "doctor") doctor();
+  else if (cmd === "sounds") {
+    const mode = process.argv[3] === "off" ? "off" : "on";
+    const r = sounds(mode);
+    console.log(mode === "off" ? `🔇 Sonidos quitados de ${r.settingsPath}.` : `🔔 Sonidos activados en ${r.settingsPath} (tu usuario, todos los proyectos):`);
+    if (mode !== "off") { console.log("  - Stop → al terminar una tarea"); console.log("  - Notification → cuando necesita tu permiso o tu respuesta"); }
+    if (r.removed.length) { console.log("  Sustituidos (para no sonar dos veces):"); r.removed.forEach((x) => console.log(`    ${x}`)); }
+    console.log(`  Copia de seguridad: ${r.settingsPath}.bak. Abre /hooks o reinicia Claude Code para que los cargue.`);
+    if (mode !== "off") console.log("  Otro sonido: variables SDDHARNESS_SOUND_DONE / SDDHARNESS_SOUND_ATTENTION con la ruta del archivo.");
+  }
   else if (cmd === "version" || cmd === "--version") console.log(VERSION);
-  else console.log(`sddharness v${VERSION}\n\nUso: ${INSTALL_CMD} <init|upgrade|doctor|version>\n\n  init     instala en el repo actual\n  upgrade  actualiza (también desde la versión bash); no pisa memoria, spec.json ni gates\n  doctor   diagnóstico sin cambios`);
+  else console.log(`sddharness v${VERSION}\n\nUso: ${INSTALL_CMD} <init|upgrade|doctor|sounds [on|off]|version>\n\n  init     instala en el repo actual\n  upgrade  actualiza (también desde la versión bash); no pisa memoria, spec.json ni gates\n  doctor   diagnóstico sin cambios\n  sounds   sonido al terminar y al pedir permiso (Claude Code, a nivel de usuario; Linux, Windows y macOS)`);
 } catch (e) { console.error(`❌ ${e.message}`); process.exit(1); }

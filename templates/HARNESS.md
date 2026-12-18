@@ -17,25 +17,29 @@ Este repo usa un flujo SDD (Spec-Driven Development) controlado por `.harness/`.
 
 ## Roles (contexto limpio)
 
-Las fases críticas las hace un agente que **no ha visto** el trabajo anterior: un subagente en Claude Code o una sesión nueva en otros agentes, con el prompt del rol y nada más.
+Las fases críticas las hace un agente que **no ha visto** el trabajo anterior. En Claude Code son los subagentes `sdd-spec-critic`, `sdd-test-author` y `sdd-diff-reviewer` (en `.claude/agents/`); a cada uno se le pasa solo el id de la feature. En otros agentes, una sesión nueva con el prompt del rol y nada más.
+
+**Quien redactó la entrevista no escribe la crítica**, ni siquiera "repasándola" después: comparte sus puntos ciegos y le sale un resumen de suposiciones en vez de una crítica. Si no puedes lanzar un subagente, pide al dev que abra una sesión nueva.
 
 | Fase | Rol | Ve | No ve |
 |--|--|--|--|
-| Revisión adversarial del spec | `.harness/roles/spec-critic.md` | entrevista, `docs/`, código | la conversación de la entrevista |
-| Tests de aceptación | `.harness/roles/test-author.md` | `spec/<id>-<name>/`, `docs/` | la implementación |
+| Crítica adversarial del spec | `sdd-spec-critic` · `.harness/roles/spec-critic.md` | entrevista, `docs/`, código | la conversación de la entrevista |
+| Tests de aceptación | `sdd-test-author` · `.harness/roles/test-author.md` | `spec/<id>-<name>/`, `docs/` | la implementación |
 | Implementación | `.harness/roles/implementer.md` | spec, tests congelados | — |
-| Revisión del diff | `.harness/roles/diff-reviewer.md` | spec, diff | el razonamiento del implementador |
+| Revisión del diff | `sdd-diff-reviewer` · `.harness/roles/diff-reviewer.md` | spec, diff | el razonamiento del implementador |
 
 ## Flujo
 
 1. **Spec** (el agente conduce, el dev decide)
    - `node .harness/spec.mjs interview <id>` crea `.harness/interviews/<id>-<name>.md` (8 dimensiones, scope, acceptance).
    - El agente lee `docs/` y el código y rellena la entrevista con el dev: pregunta concreta por dimensión, `**R:**`, ✅ en las cubiertas, scope y acceptance testables.
-   - Revisión adversarial con el rol `spec-critic` en la sección `## Revisión adversarial`: cada punto ✅ (resuelta) o ⚠️ (suposición aceptada).
-   - `node .harness/spec.mjs answer <id>` valida (determinista) → `spec_ready`.
-2. **Aprobar** (dev): `node .harness/spec.mjs approve <id>` → `spec/<id>-<name>/{requirements,design,tasks}.md`.
+   - `node .harness/spec.mjs critique <id>` prepara `.harness/interviews/<id>-<name>.critique.md`, ligado a la versión exacta del acceptance.
+   - Lanza el crítico con contexto limpio (subagente `sdd-spec-critic`). Devuelve puntos `❓ [Rn]` con una propuesta para cada uno.
+   - El dev decide cada ❓ → ✅ resuelta o ⚠️ suposición. **Si eso cambia el acceptance, la crítica caduca**: `critique` otra vez (archiva la ronda anterior) y crítico nuevo.
+   - `node .harness/spec.mjs answer <id>` valida (determinista): dimensiones, scope, acceptance y crítica vigente, sin ❓ y con cada punto ligado a un criterio → `spec_ready`.
+2. **Aprobar** (dev): `node .harness/spec.mjs approve <id>` muestra las suposiciones (⚠️) que se aprueban y escribe `spec/<id>-<name>/{requirements,design,tasks,critique}.md`.
 3. **Empezar**: `node .harness/spec.mjs start <id>` → `testing` (o `in_progress` si la feature no es test-first).
-4. **Tests de aceptación** (rol `test-author`)
+4. **Tests de aceptación** (subagente `sdd-test-author`)
    - Solo tests, al menos uno por criterio, etiquetados `[<id>/R<n>]` en el nombre (o `@req <id>/R<n>` en un comentario).
    - `node .harness/spec.mjs tests-ready <id>`: comprueba que solo se tocaron tests, que cada criterio tiene test y que **fallan** (rojo). Los congela → `in_progress`.
 5. **Implementar** (rol `implementer`)
@@ -43,7 +47,7 @@ Las fases críticas las hace un agente que **no ha visto** el trabajo anterior: 
    - `node .harness/orchestrator.mjs --verify <id>`: gates; si pasan, commitea `feat(<name>)`, escribe `progress/` → `review_pending`. Si fallan, imprime el fallo y no cambia el estado.
    - Si un test congelado se tocó por error: `node .harness/spec.mjs restore-tests <id>`.
 6. **Revisar**
-   - Rol `diff-reviewer` → `progress/diffreview_<name>.md` con `Veredicto: APROBADO` o `Veredicto: CAMBIOS`.
+   - Subagente `sdd-diff-reviewer` → `progress/diffreview_<name>.md` con `Veredicto: APROBADO` o `Veredicto: CAMBIOS`.
    - Smoke test humano y `node .harness/spec.mjs done <id>` (`--sin-revision` solo por decisión del dev).
 
 Modo desatendido (secundario): `HARNESS_AGENT_CMD="<cli que lee el prompt por stdin>" node .harness/orchestrator.mjs` hace las mismas fases, cada una en un proceso nuevo con su rol. Árbol limpio obligatorio.

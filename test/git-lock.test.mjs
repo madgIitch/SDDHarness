@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { makeRepo, addFeatures, fillInterview, spec, git, readJson, FEATURE } from "./helpers.mjs";
+import { makeRepo, addFeatures, fillInterview, fillCritique, spec, git, readJson, FEATURE } from "./helpers.mjs";
 
 const { NODE_TEST_CONTEXT, ...ENV } = process.env;
 function specAsync(dir, args, env = {}) {
@@ -15,7 +15,7 @@ function specAsync(dir, args, env = {}) {
 }
 function readyToApprove(dir) {
   addFeatures(dir, [FEATURE]);
-  spec(dir, "interview", "1"); fillInterview(dir, FEATURE); spec(dir, "answer", "1");
+  spec(dir, "interview", "1"); fillInterview(dir, FEATURE); fillCritique(dir, FEATURE); spec(dir, "answer", "1");
 }
 
 test("approve espera a que se libere un index.lock momentáneo y commitea", async () => {

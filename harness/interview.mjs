@@ -71,7 +71,7 @@ export function renderInterview(f, res, answers = {}, questions = {}) {
   const title = f.title ?? f.name ?? f.id;
   const L = [`# Entrevista · ${f.id} · ${title}`, "", `- name: \`${f.name ?? title}\``];
   L.push(open.length === 0
-    ? `- estado: **dimensiones cubiertas** → completa la revisión adversarial y corre \`spec.mjs answer ${f.id}\``
+    ? `- estado: **dimensiones cubiertas** → crítica adversarial con contexto limpio (\`spec.mjs critique ${f.id}\`) y \`spec.mjs answer ${f.id}\``
     : `- estado: responde los **R:** y corre \`spec.mjs answer ${f.id}\``, "");
   if (open.length) {
     L.push("## Preguntas abiertas", "", "> Escribe la respuesta en la línea `**R:**` de cada bloque.", "");
@@ -82,10 +82,9 @@ export function renderInterview(f, res, answers = {}, questions = {}) {
     L.push("## Decisiones registradas", "");
     recorded.forEach(([k, v]) => L.push(`### [${k}] ${dims[k]?.question ?? questions[k] ?? ""} (resuelto)`.replace("]  (", "] ("), "", `**R:** ${v}`, ""));
   }
-  L.push(ADV_HEADING, "",
-    "> Hecha con contexto limpio (rol `.harness/roles/spec-critic.md`): ambigüedades bloqueantes del acceptance.",
-    "> Cada punto: `- ✅ resuelta: …` o `- ⚠️ suposición: …`. Si no hay ninguna: `- ✅ sin ambigüedades bloqueantes: <por qué>`.", "",
-    res.adversarialRaw?.split("\n").filter((l) => !l.startsWith(">")).join("\n").trim() || ADV_PLACEHOLDER, "");
+  // La crítica adversarial vive en su propio fichero (critique.mjs). Una sección antigua en la entrevista se conserva tal cual.
+  const legacy = res.adversarialRaw?.split("\n").filter((l) => !l.startsWith(">")).join("\n").trim();
+  if (legacy && legacy !== ADV_PLACEHOLDER) L.push(ADV_HEADING, "", "> Antigua: la crítica vigente está en el fichero `.critique.md` de esta feature.", "", legacy, "");
   L.push("## Cobertura de dimensiones", "");
   for (const [d, v] of Object.entries(dims)) L.push(`- ${v.addressed ? "✅" : "❓"} ${d} — ${v.notes || (v.addressed ? "ok" : "pendiente")}`);
   L.push("", "## Scope propuesto", "", ...normalizeList(res.scope).map((s) => `- \`${s}\``), "");
