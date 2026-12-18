@@ -1,29 +1,22 @@
 #!/usr/bin/env node
 // Hook PreToolUse de Claude Code (Edit|Write|MultiEdit|NotebookEdit). Hace cumplir el flujo mientras el
 // agente trabaja, no solo al final: bloquea (exit 2, el mensaje le llega al agente) ediciones que no tocan.
-//  - spec.json, gates y scripts del harness: nunca a mano (aprobar o relajar gates es cosa del dev).
+//  - spec.json, gates, scripts del harness y .claude/settings.json: nunca a mano (aprobar, relajar gates o
+//    desactivar este hook es cosa del dev). El resto de .harness/ (scripts o tests del repo) sigue las fases.
 //  - Sin feature en curso: solo memoria (docs/, spec/, progress/, entrevistas).
 //  - testing: solo tests (y test_support). in_progress: scope aprobado, sin tocar los tests congelados.
 // Modo en spec.json → rules.guard: "block" (por defecto) | "warn" | "off". HARNESS_GUARD=off lo desactiva.
 import { readFileSync, existsSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
+import { matchesAny as any, PROTECTED, DEFAULT_RULES } from "../common.mjs";
 
 const MEMORY = ["docs/", "spec/", "progress/", ".harness/interviews/"];
-const PROTECTED = ["spec.json", ".harness/"]; // .harness/interviews/ se permite arriba
-const DEFAULT_TESTS = ["**/*.test.*", "**/*.spec.*", "**/test_*.py", "**/*_test.py", "**/*_test.go", "test/**", "tests/**", "__tests__/**"];
-
-function match(path, pattern) {
-  if (!pattern.includes("*")) return path === pattern || (pattern.endsWith("/") && path.startsWith(pattern));
-  const re = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*\*\//g, "(?:.*/)?").replace(/\*\*/g, ".*").replace(/\*/g, "[^/]*");
-  return new RegExp(`^${re}$`).test(path);
-}
-const any = (p, list) => list.some((x) => match(p, x));
 
 function decide(rel, spec) {
   if (any(rel, MEMORY)) return null;
   if (any(rel, PROTECTED)) return `${rel} es del harness: los cambios de estado van por \`node .harness/spec.mjs …\` y los gates los cambia el dev.`;
   const rules = spec.rules ?? {};
-  const tests = rules.test_patterns ?? DEFAULT_TESTS;
+  const tests = rules.test_patterns ?? DEFAULT_RULES.test_patterns;
   const active = (spec.features ?? []).find((f) => f.status === "testing" || f.status === "in_progress");
   if (!active) {
     const review = (spec.features ?? []).find((f) => f.status === "review_pending");

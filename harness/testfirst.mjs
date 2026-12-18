@@ -2,7 +2,7 @@
 // El agente que implementa no puede ajustar los tests a su código (reward hacking): si los toca, falla el gate.
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
-import { ALWAYS, changedFiles, escapeRe, fileHash, matchesAny, readGatesConfig } from "./common.mjs";
+import { ALWAYS, MANAGED, changedFiles, escapeRe, fileHash, matchesAny, readGatesConfig } from "./common.mjs";
 import { run, saveLog, failureDigest } from "./gates.mjs";
 
 const FROZEN_DIR = ".harness/frozen";
@@ -41,8 +41,11 @@ export function redCheck(files, cfg = readGatesConfig()) {
 export function testsReady(spec, f, cfg = readGatesConfig()) {
   const problems = [];
   const files = featureTestFiles(spec);
-  const extra = changedFiles().filter((p) => !matchesAny(p, [...spec.rules.test_patterns, ...ALWAYS, ...(f.test_support ?? [])]));
-  if (extra.length) problems.push(`En la fase de tests solo se escriben tests. Fuera de los patrones de test: ${extra.join(", ")} (si son fixtures, añade sus rutas a "test_support" de la feature en spec.json vía el dev).`);
+  const extra = changedFiles().filter((p) => !matchesAny(p, [...spec.rules.test_patterns, ...ALWAYS, ...MANAGED, ...(f.test_support ?? [])]));
+  const looksTest = (p) => /(^|\/)(tests?|__tests__)\/|(^|\/)test_[^/]*$|_test\.[^/]+$|\.(test|spec)\.[^/]+$/.test(p);
+  const strayTests = extra.filter(looksTest), other = extra.filter((p) => !looksTest(p));
+  if (strayTests.length) problems.push(`Parecen tests pero no encajan con rules.test_patterns: ${strayTests.join(", ")}. El dev puede añadir el patrón: node .harness/spec.mjs test-patterns "<patrón>"`);
+  if (other.length) problems.push(`En la fase de tests solo se escriben tests. Fuera de los patrones de test: ${other.join(", ")}. Si son fixtures, el dev los permite con: node .harness/spec.mjs test-support ${f.id} <ruta>…`);
   if (!files.length) problems.push(`No hay tests nuevos (patrones: ${spec.rules.test_patterns.join(", ")}).`);
   const missing = files.length ? untracedRequirements(f, files) : [];
   if (missing.length) problems.push(`Criterios sin test etiquetado: ${missing.map((n) => `R${n}`).join(", ")}. Pon ${reqTag(f.id, missing[0])} en el nombre del test o "@req ${f.id}/R${missing[0]}" en un comentario.`);

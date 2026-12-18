@@ -65,3 +65,17 @@ else { mkdirSync("src", { recursive: true }); writeFileSync("src/sum.mjs", ${JSO
   assert.equal(s.features[1].status, "spec_ready", "una feature a la vez: la 2 espera");
   assert.match(git(dir, "log", "--format=%s"), /feat\(sum\)/);
 });
+
+test("guard: el resto de .harness/ es del repo y sigue las fases; settings.json y los sdd-* están protegidos", () => {
+  const dir = makeRepo();
+  addFeatures(dir, [{ ...FEATURE, scope: [".harness/s396.py"] }]);
+  approveFeature(dir, FEATURE);
+  spec(dir, "start", "1");
+  assert.equal(guard(dir, ".harness/tests/test_s396.py").status, 0, "test en .harness/tests encaja con **/test_*.py");
+  assert.equal(guard(dir, ".harness/s396.py").status, 2, "en testing, el script aún no");
+  for (const p of [".claude/settings.json", ".claude/agents/sdd-spec-critic.md", ".harness/common.mjs", ".harness/hooks/guard.mjs"]) {
+    assert.equal(guard(dir, p).status, 2, p);
+  }
+  write(dir, ".harness/tests/test_s396.py", "def test_x():\n    assert False  # [1/R1] [1/R2]\n");
+  const s = readJson(dir, ".harness/gates.config.json"); void s;
+});
