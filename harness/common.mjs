@@ -131,6 +131,26 @@ export function changedFiles() {
   });
 }
 
+// Ficheros cambiados desde un commit (commiteados después o sin commitear) más los no versionados.
+// Sin commit base, equivale a changedFiles().
+export function changedSince(base) {
+  if (!base) return changedFiles();
+  const tracked = git(["diff", "--name-only", base]).split("\n").filter(Boolean);
+  const untracked = git(["ls-files", "--others", "--exclude-standard"]).split("\n").filter(Boolean);
+  return [...new Set([...tracked, ...untracked].map(toPosix))];
+}
+
+// Commit en el que empezó la feature: el guardado en `start` o, para features empezadas con una versión
+// anterior, el de su `approve` (el harness siempre lo commitea, y los tests se escriben después).
+export function featureBase(f) {
+  if (f.start_commit) { try { git(["cat-file", "-e", `${f.start_commit}^{commit}`]); return f.start_commit; } catch {} }
+  try {
+    const approved = git(["log", "-1", "--format=%H", "-F", `--grep=spec: approve #${f.id} ${f.name}`]).trim();
+    if (approved) return approved;
+  } catch {}
+  return null;
+}
+
 export function readGatesConfig() {
   return JSON.parse(readFileSync(new URL("./gates.config.json", import.meta.url), "utf8"));
 }

@@ -17,8 +17,9 @@ function runInstall(label) {
   const { legacy, notes } = install(root);
   console.log(`\n✅ Hecho.${legacy ? " Migrado desde la versión bash." : ""}`);
   if (notes.length) { console.log("\nA revisar:"); notes.forEach((n) => console.log(`  - ${n}`)); }
-  console.log("\nSiguiente: revisa el diff y commitea, p. ej.:");
-  console.log(`  git add -A && git commit -m "chore: sddharness v${VERSION}"`);
+  console.log("\nSiguiente: revisa `git status` y commitea SOLO los ficheros del harness, p. ej.:");
+  console.log(`  git add .harness HARNESS.md CLAUDE.md AGENTS.md .claude .gitignore docs spec.json && git commit -m "chore: sddharness v${VERSION}"`);
+  console.log("  (no uses git add -A si tienes trabajo en curso: se colaría en el commit del upgrade)");
   console.log(`\nDiagnóstico en cualquier momento: ${INSTALL_CMD} doctor`);
 }
 

@@ -1,6 +1,6 @@
 // CLI del ciclo de vida de una feature. Determinista: no lanza ningún LLM.
 import { writeFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { loadSpec, saveSpec, feature, commit, pendingDeps, otherActive } from "./common.mjs";
+import { loadSpec, saveSpec, feature, commit, pendingDeps, otherActive, git } from "./common.mjs";
 import { readInterview, writeInterview, renderInterview, interviewPath, answersHash, ADV_PLACEHOLDER } from "./interview.mjs";
 import { testsReady as checkTestsReady, restoreFrozen, clearFrozen, reqTag } from "./testfirst.mjs";
 import { prepareCritique, validateCritique, critiquePath, acceptanceHash, sealCritique } from "./critique.mjs";
@@ -260,6 +260,7 @@ export function startFeature(spec, f) {
   if (other) throw new Error(`Una feature a la vez: ${other.id} (${other.name}) está en ${other.status}. Ciérrala (done), apártala o revierte antes de empezar ${f.id}.`);
   f.status = f.test_first ? "testing" : "in_progress";
   f.started_at = new Date().toISOString();
+  try { f.start_commit = git(["rev-parse", "HEAD"]).trim(); } catch { /* repo sin commits */ }
 }
 
 function start(id) {
