@@ -34,7 +34,7 @@ function writeReview(task, attempts) {
   const last = attempts.at(-1)?.verdict;
   const passed = last?.passed === true;
   const failed = passed ? null : (String(last?.failureOutput || "").match(/Gate fallido: ([^\n]+)/)?.[1] ?? null);
-  const names = [...(task.frozen_tests ? ["frozen-tests"] : []), ...readGatesConfig().gates.map((g) => g.name)];
+  const names = [...(task.frozen_tests ? ["frozen-tests"] : []), ...readGatesConfig().gates.flatMap((g) => g.name === "test" && task.frozen_tests ? ["test", "acceptance"] : [g.name])];
   const i = failed ? names.indexOf(failed) : names.length;
   const rows = names.map((n, idx) => passed || idx < i ? `- [x] ${n}` : idx === i ? `- [ ] ${n} ← falló` : `- [ ] ${n} (no ejecutado)`);
   const L = [`# Review · ${task.id} · ${task.title}`, "", "## Veredicto", "",

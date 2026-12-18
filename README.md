@@ -62,6 +62,7 @@ interview → critique → (crítico con contexto limpio, dev decide los ❓) �
 | `node .harness/spec.mjs restore-tests <id>` | Restaura los tests congelados |
 | `node .harness/spec.mjs test-support <id> <ruta>…` | (dev) Fixtures que se pueden escribir en la fase de tests |
 | `node .harness/spec.mjs test-patterns "<patrón>"…` | (dev) Patrones extra que cuentan como test |
+| `node .harness/spec.mjs test-cmd "<glob>" "<cmd {files}>"` | (dev) Con qué se ejecuta cada tipo de test (uno por lenguaje; `"*"` para todos) |
 | `node .harness/orchestrator.mjs --dry-run` | Cola, en curso, dependencias, caducadas, apartadas, pospuestas |
 | `shelve`/`unshelve`, `postpone`/`unpostpone` | Apartar o posponer (con motivo o disparador) |
 
@@ -71,6 +72,7 @@ interview → critique → (crítico con contexto limpio, dev decide los ❓) �
 - **Crítica que converge:** el crítico solo marca como ❓ lo que únicamente puede decidir el dev (máximo 5 por ronda); los detalles van como `⚠️ menor` con su propuesta. Aceptar una propuesta como ⚠️ no cambia el acceptance. Si se reescribe, la ronda 2 solo verifica. No hay ronda 3: el dev sella con `critique <id> --sellar`.
 - **Crítica que caduca:** la crítica adversarial va en su propio fichero con el hash del acceptance revisado. Si el acceptance cambia, `answer` y `approve` la rechazan hasta repetirla. Ningún comando puede probar quién la escribió, pero hacerla en la misma pasada que la entrevista deja de ser el camino fácil.
 - **Test-first, no TDD estricto:** tests de aceptación escritos antes y sin ver la implementación, comprobados en rojo y congelados por hash. Así el agente que implementa no puede ajustar los tests a su código.
+- **Gate `acceptance`:** en `--verify` los tests congelados se ejecutan siempre con su comando, aunque la suite del repo no los recoja (p. ej. tests de Python en un monorepo cuya suite es `pnpm test`).
 - **Hook guard** (Claude Code): bloquea en el momento las ediciones fuera de fase o de scope, y las de `spec.json` y gates. `rules.guard` en `spec.json`: `block` | `warn` | `off`.
 - **Mutation testing** (opcional): añade un gate no bloqueante, p. ej. `{ "name": "mutation", "cmd": "npx stryker run", "blocking": false }`, para medir si los tests detectan bugs de verdad.
 

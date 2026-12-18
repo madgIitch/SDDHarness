@@ -37,8 +37,10 @@ function doctor() {
       if (/--format\s+unix/.test(g.cmd ?? "")) issues.push(`gate ${g.name}: '--format unix' no existe en ESLint 9 (upgrade lo arregla)`);
       if (/TODO/.test(g.cmd ?? "")) issues.push(`gate ${g.name}: comando sin definir`);
     }
-    if (!cfg.testFileCmd) issues.push('gates.config.json sin "testFileCmd": el rojo de test-first usa la suite entera');
-    else ok.push(`testFileCmd: ${cfg.testFileCmd}`);
+    const perGlob = Object.entries(cfg.testFileCmds ?? {});
+    if (!cfg.testFileCmd && !perGlob.length) issues.push('Sin comando de tests por fichero: el rojo de test-first usa la suite entera (spec.mjs test-cmd)');
+    if (cfg.testFileCmd) ok.push(`testFileCmd: ${cfg.testFileCmd}`);
+    perGlob.forEach(([g, c]) => ok.push(`tests ${g}: ${c}`));
   }
   const gi = existsSync(at(".gitignore")) ? readFileSync(at(".gitignore"), "utf8") : "";
   for (const l of [".harness/logs/", ".harness/frozen/", ".harness/harness-state.json"]) if (!gi.includes(l)) issues.push(`.gitignore sin ${l}`);

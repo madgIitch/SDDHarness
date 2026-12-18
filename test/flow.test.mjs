@@ -237,6 +237,36 @@ test("tests-ready ignora un upgrade del harness sin commitear y orienta con test
   assert.deepEqual(Object.keys(readJson(dir, "spec.json").features[0].frozen_tests), ["checks/sum_test.mjs"]);
 });
 
+test("repo con varios lenguajes: test-cmd por tipo de fichero, rojo correcto y gate acceptance en --verify", () => {
+  const dir = makeRepo();
+  // Como FABntasy: la suite del repo (aquí `node --test`) no recoge estos tests (*.check.mjs ≈ tests de Python).
+  const cfg = readJson(dir, ".harness/gates.config.json"); delete cfg.testFileCmd; write(dir, ".harness/gates.config.json", JSON.stringify(cfg, null, 2) + "\n");
+  git(dir, "add", "-A"); git(dir, "commit", "-qm", "sin testFileCmd");
+  addFeatures(dir, [FEATURE]);
+  approveFeature(dir, FEATURE);
+  assert.equal(spec(dir, "test-patterns", "**/*.check.mjs").status, 0);
+  spec(dir, "start", "1");
+  write(dir, "checks/sum.check.mjs", SUM_TESTS);
+  let r = spec(dir, "tests-ready", "1");
+  assert.match(r.out, /PASAN sin implementación/, "con la suite entera, no los ve y parecen verdes");
+
+  r = spec(dir, "test-cmd", "**/*.check.mjs", "node --test {files}");
+  assert.equal(r.status, 0, r.out);
+  assert.equal(readJson(dir, ".harness/gates.config.json").testFileCmds["**/*.check.mjs"], "node --test {files}");
+  r = spec(dir, "tests-ready", "1");
+  assert.equal(r.status, 0, r.out);
+
+  // Implementación mal hecha: la suite del repo pasa (no ve los tests), pero el gate acceptance los ejecuta.
+  write(dir, "src/sum.mjs", SUM_IMPL.replace("a + b", "a - b"));
+  r = orch(dir, "--verify", "1");
+  assert.notEqual(r.status, 0, r.out);
+  assert.match(r.out, /Gate fallido: acceptance/);
+  write(dir, "src/sum.mjs", SUM_IMPL);
+  r = orch(dir, "--verify", "1");
+  assert.equal(r.status, 0, r.out);
+  assert.match(read(dir, "progress/review_sum.md"), /- \[x\] acceptance/);
+});
+
 test("tests-ready rechaza tests que ya pasan sin implementación", () => {
   const dir = makeRepo();
   addFeatures(dir, [FEATURE]);

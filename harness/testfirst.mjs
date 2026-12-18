@@ -23,14 +23,60 @@ export function untracedRequirements(f, files) {
   return (f.acceptance ?? []).map((_, i) => i + 1).filter((n) => !covered.has(n));
 }
 
+/**
+ * Agrupa ficheros de test por el comando que los ejecuta. Repos con varios lenguajes: `testFileCmds`
+ * ({ "<glob>": "<cmd con {files}>" }, se usa el primero que encaje); `testFileCmd` vale para el resto.
+ * Devuelve { groups: [{ cmd, files }], missing: [ficheros sin comando] }.
+ */
+export function commandGroups(files, cfg = readGatesConfig()) {
+  const map = new Map(), missing = [];
+  for (const f of files) {
+    const glob = Object.keys(cfg.testFileCmds ?? {}).find((g) => matchesAny(f, [g]));
+    const cmd = glob ? cfg.testFileCmds[glob] : cfg.testFileCmd;
+    if (!cmd) { missing.push(f); continue; }
+    if (!map.has(cmd)) map.set(cmd, []);
+    map.get(cmd).push(f);
+  }
+  return { groups: [...map].map(([cmd, fs]) => ({ cmd, files: fs })), missing };
+}
+const fill = (cmd, files) => cmd.replace("{files}", files.map((f) => `"${f}"`).join(" "));
+const noCmdHelp = (missing) => `Sin comando de tests para: ${missing.join(", ")}. El dev lo configura con: node .harness/spec.mjs test-cmd "<glob>" "<comando con {files}>"`;
+
 // Rojo: los tests nuevos tienen que fallar antes de implementar (si ya pasan, no prueban nada).
 export function redCheck(files, cfg = readGatesConfig()) {
-  const quoted = files.map((f) => `"${f}"`).join(" ");
-  const testGate = cfg.gates.find((g) => g.name === "test");
-  const cmd = cfg.testFileCmd ? cfg.testFileCmd.replace("{files}", quoted) : testGate?.cmd;
-  if (!cmd) return { ok: false, cmd: null, out: "No hay testFileCmd ni gate 'test' en .harness/gates.config.json." };
-  const res = run(cmd);
-  return { ok: !res.ok, cmd, out: res.out, scoped: Boolean(cfg.testFileCmd) };
+  const { groups, missing } = commandGroups(files, cfg);
+  if (!groups.length) {
+    // Sin comandos por fichero: suite entera (más débil; en repos con varios lenguajes puede no recoger los tests).
+    const suite = cfg.gates.find((g) => g.name === "test")?.cmd;
+    if (!suite) return { ok: false, cmd: null, out: noCmdHelp(files) };
+    const res = run(suite);
+    return { ok: !res.ok, cmd: suite, out: res.out, scoped: false };
+  }
+  if (missing.length) return { ok: false, cmd: null, out: noCmdHelp(missing) };
+  const outs = [];
+  for (const g of groups) {
+    const cmd = fill(g.cmd, g.files), res = run(cmd);
+    outs.push(`$ ${cmd}\n${res.out}`);
+    if (res.ok) return { ok: false, cmd, out: outs.join("\n"), scoped: true };
+  }
+  return { ok: true, cmd: groups.map((g) => fill(g.cmd, g.files)).join(" ; "), out: outs.join("\n"), scoped: true };
+}
+
+/**
+ * Verde: en --verify los tests congelados se ejecutan SIEMPRE con su comando, aunque la suite del repo
+ * no los recoja (p. ej. tests de Python en un repo cuya suite es `pnpm test`).
+ */
+export function acceptanceGate(task, cfg = readGatesConfig()) {
+  const files = Object.keys(task.frozen_tests ?? {});
+  if (!files.length) return { ok: true, out: "", skipped: true };
+  const { groups, missing } = commandGroups(files, cfg);
+  if (!groups.length) return { ok: true, out: "", skipped: true }; // sin comandos: lo cubre la suite (gate test)
+  if (missing.length) return { ok: false, out: `[gates] ${noCmdHelp(missing)}` };
+  for (const g of groups) {
+    const cmd = fill(g.cmd, g.files), res = run(cmd);
+    if (!res.ok) return { ok: false, out: `$ ${cmd}\n${res.out}` };
+  }
+  return { ok: true, out: "" };
 }
 
 /**

@@ -282,7 +282,7 @@ function testsReadyCmd(id) {
   if (!res.ok) { console.error(`Feature ${id} sigue en testing:`); res.problems.forEach((p) => console.error(`  - ${p}`)); process.exit(1); }
   saveSpec(spec);
   console.log(`Feature ${id} → in_progress. Tests congelados (${res.files.length}): ${res.files.join(", ")}`);
-  if (!res.red.scoped) console.log("  ⚠️  Sin testFileCmd en gates.config.json: el rojo se comprobó con la suite entera (más débil). Añade testFileCmd con {files}.");
+  if (!res.red.scoped) console.log('  ⚠️  Sin comando de tests por fichero: el rojo se comprobó con la suite entera (más débil). El dev lo configura con: spec.mjs test-cmd "<glob>" "<comando con {files}>"');
   console.log(`  Fase 2: implementa (rol .harness/roles/implementer.md) sin tocar esos tests y cierra con: node .harness/orchestrator.mjs --verify ${id}`);
 }
 
@@ -303,6 +303,18 @@ function testPatterns(patterns) {
   saveSpec(spec);
   commit(["spec.json"], "chore: test_patterns");
   console.log(`test_patterns = ${spec.rules.test_patterns.join(", ")}`);
+}
+
+// (dev) Comando que ejecuta un tipo de fichero de test (repos con varios lenguajes). Lo usan el rojo de tests-ready y el gate acceptance.
+function testCmd(glob, cmd) {
+  if (!glob || !cmd || !cmd.includes("{files}")) throw new Error('Uso: spec.mjs test-cmd "<glob>" "<comando con {files}>"   p. ej. test-cmd "**/*.py" "uv run python -m pytest {files}"   ("*" = para todos)');
+  const p = new URL("./gates.config.json", import.meta.url);
+  const cfg = JSON.parse(readFileSync(p, "utf8"));
+  if (glob === "*") cfg.testFileCmd = cmd;
+  else { cfg.testFileCmds ??= {}; cfg.testFileCmds[glob] = cmd; }
+  writeFileSync(p, JSON.stringify(cfg, null, 2) + "\n");
+  commit([".harness/gates.config.json"], `chore: comando de tests para ${glob}`);
+  console.log(glob === "*" ? `testFileCmd = ${cmd}` : `testFileCmds["${glob}"] = ${cmd}`);
 }
 
 function restoreTests(id) {
@@ -385,11 +397,11 @@ function unpostpone(id) {
   console.log(`Feature ${id} reactivada → ${f.status}.`);
 }
 
-const USAGE = 'Uso: node .harness/spec.mjs <interview|critique|answer|force-ready|approve|start|tests-ready|restore-tests|done|unshelve|unpostpone> <id>  |  critique <id> [--sellar]  |  test-support <id> <ruta>…  |  test-patterns <patrón>…  |  done <id> [--sin-revision]  |  shelve <id> "motivo"  |  postpone <id> "disparador"';
+const USAGE = 'Uso: node .harness/spec.mjs <interview|critique|answer|force-ready|approve|start|tests-ready|restore-tests|done|unshelve|unpostpone> <id>  |  critique <id> [--sellar]  |  test-support <id> <ruta>…  |  test-patterns <patrón>…  |  test-cmd "<glob>" "<cmd {files}>"  |  done <id> [--sin-revision]  |  shelve <id> "motivo"  |  postpone <id> "disparador"';
 const isMain = process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, "/").split("/").pop());
 if (isMain) {
   const [cmd, id, ...rest] = process.argv.slice(2);
-  const cmds = { interview, critique: (x) => critique(x, rest), "test-support": (x) => testSupport(x, rest), "test-patterns": (x) => testPatterns([x, ...rest]), answer, "force-ready": forceReady, approve, start, "tests-ready": testsReadyCmd, "restore-tests": restoreTests,
+  const cmds = { interview, critique: (x) => critique(x, rest), "test-support": (x) => testSupport(x, rest), "test-patterns": (x) => testPatterns([x, ...rest]), "test-cmd": (x) => testCmd(x, rest.join(" ")), answer, "force-ready": forceReady, approve, start, "tests-ready": testsReadyCmd, "restore-tests": restoreTests,
     done: (x) => done(x, rest), shelve: (x) => shelve(x, rest.join(" ")), unshelve, postpone: (x) => postpone(x, rest.join(" ")), unpostpone };
   if (!cmds[cmd] || !id) { console.log(USAGE); process.exit(1); }
   try { cmds[cmd](id); } catch (e) { console.error(`❌ ${e.message}`); process.exit(1); }
