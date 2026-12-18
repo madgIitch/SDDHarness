@@ -2,7 +2,7 @@
 import { execSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { ALWAYS, MANAGED, changedFiles, matchesAny, readGatesConfig } from "./common.mjs";
-import { frozenViolations } from "./testfirst.mjs";
+import { frozenViolations, acceptanceGate } from "./testfirst.mjs";
 
 // 64 MB: la salida completa de la suite no debe cortarse (el límite por defecto de execSync es 1 MB).
 const MAX_BUFFER = 64 * 1024 * 1024;
@@ -76,9 +76,14 @@ export function frozenGate(task) {
 export async function runGates(task, cfg = readGatesConfig()) {
   const failures = [];
   const gates = [...cfg.gates];
+  if (task.frozen_tests && !gates.some((g) => g.name === "acceptance")) {
+    const testAt = gates.findIndex((g) => g.name === "test");
+    gates.splice(testAt === -1 ? gates.length : testAt + 1, 0, { name: "acceptance", blocking: true });
+  }
   if (task.frozen_tests && !gates.some((g) => g.name === "frozen-tests")) gates.unshift({ name: "frozen-tests", blocking: true });
   for (const gate of gates) {
-    let res = gate.name === "diff-scope" ? diffScopeGate(task) : gate.name === "frozen-tests" ? frozenGate(task) : run(gate.cmd);
+    let res = gate.name === "diff-scope" ? diffScopeGate(task) : gate.name === "frozen-tests" ? frozenGate(task)
+      : gate.name === "acceptance" ? acceptanceGate(task, cfg) : run(gate.cmd);
     if (res.ok && gate.maxWarnings != null && gate.warningPattern) {
       const n = (res.out.match(new RegExp(gate.warningPattern, "gm")) ?? []).length;
       if (n > gate.maxWarnings) res = { ok: false, out: `${n} warnings (máx ${gate.maxWarnings})\n${res.out}` };
