@@ -1,0 +1,93 @@
+// Gates deterministas: comandos del repo + diff-scope + tests congelados.
+import { execSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { ALWAYS, changedFiles, matchesAny, readGatesConfig } from "./common.mjs";
+import { frozenViolations } from "./testfirst.mjs";
+
+// 64 MB: la salida completa de la suite no debe cortarse (el límite por defecto de execSync es 1 MB).
+const MAX_BUFFER = 64 * 1024 * 1024;
+// Sin NODE_TEST_CONTEXT: si el harness corre dentro de otro `node --test`, los `node --test` hijos no informan bien su salida.
+const { NODE_TEST_CONTEXT, ...ENV } = process.env;
+export function run(cmd) {
+  try { return { ok: true, out: execSync(cmd, { stdio: "pipe", encoding: "utf8", maxBuffer: MAX_BUFFER, env: ENV }) }; }
+  catch (e) { return { ok: false, out: (e.stdout ?? "") + (e.stderr ?? "") + (e.code === "ENOBUFS" ? "\n[gates] salida demasiado grande: el proceso se cortó" : "") }; }
+}
+
+/**
+ * Resumen de la salida de un gate fallido: líneas que señalan un fallo + final de la salida
+ * (los runners dejan los fallos al final o repartidos entre cientos de líneas en verde).
+ * La salida completa queda en `.harness/logs/` (ver `saveLog`).
+ */
+const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
+const SIGNAL = [
+  /(^|\s)(FAIL|FAILED)\b/, // vitest y pytest
+  /(^|\s)[×✗✖]\s/, // test fallido en vitest
+  /AssertionError|TypeError|ReferenceError|SyntaxError/,
+  /^\s*(Error|ERROR)\b/,
+  /error TS\d+/, // tsc
+  /\s\d+:\d+\s+error\s/, // eslint
+  /^\s*(Expected|Received)\b|expected .* to /, // aserciones
+  /Test Files\s|^\s*Tests\s+\d/, // resumen de vitest
+  /^\s*❯ .*\.(test|spec)\.[cm]?[tj]sx?:\d+/, // posición del fallo en vitest
+  /^E\s{2,}|short test summary/, // pytest
+  /^not ok \d+/, // node --test (TAP)
+  /Archivos fuera de scope|Tests congelados|warnings \(máx|\[gates\]/, // gates propios
+];
+export function failureDigest(raw, { maxLines = 60, tailChars = 2500 } = {}) {
+  const out = String(raw ?? "").replace(ANSI, "").replace(/\r/g, "");
+  const seen = new Set(), signals = [];
+  for (const line of out.split("\n")) {
+    const text = line.trimEnd();
+    // Las líneas JSON son logs de la app durante los tests, no fallos.
+    if (!text.trim() || text.trimStart().startsWith("{") || seen.has(text) || !SIGNAL.some((p) => p.test(text))) continue;
+    seen.add(text);
+    signals.push(text.length > 300 ? `${text.slice(0, 300)}…` : text);
+    if (signals.length >= maxLines) { signals.push("… (más líneas de fallo en el log completo)"); break; }
+  }
+  const tail = out.length > tailChars ? `…${out.slice(-tailChars)}` : out;
+  return [signals.length ? `Líneas de fallo:\n${signals.join("\n")}` : "Sin líneas de fallo reconocibles.", `Final de la salida:\n${tail.trim()}`].join("\n\n");
+}
+
+/** Guarda la salida completa del gate fallido (se sobrescribe en cada intento; no se versiona). */
+export function saveLog(task, gateName, out, dir = new URL("./logs/", import.meta.url)) {
+  try {
+    mkdirSync(dir, { recursive: true });
+    const name = `${String(task?.id ?? "sin-id").replace(/[^\w.-]+/g, "_")}-${String(gateName).replace(/[^\w.-]+/g, "_")}.log`;
+    writeFileSync(new URL(name, dir), String(out ?? "").replace(ANSI, ""));
+    return `.harness/logs/${name}`;
+  } catch { return null; }
+}
+
+// Solo se pueden tocar el scope aprobado, la memoria/estado del harness y los tests congelados de la feature.
+export function diffScopeGate(task) {
+  const declared = task.scope ?? [];
+  if (declared.length === 0) return { ok: true, out: "" };
+  const allowed = [...declared, ...ALWAYS, ...Object.keys(task.frozen_tests ?? {})];
+  const outside = changedFiles().filter((f) => !matchesAny(f, allowed));
+  return outside.length === 0 ? { ok: true, out: "" } : { ok: false, out: `Archivos fuera de scope: ${outside.join(", ")}` };
+}
+
+export function frozenGate(task) {
+  const bad = frozenViolations(task);
+  return bad.length === 0 ? { ok: true, out: "" }
+    : { ok: false, out: `Tests congelados modificados o borrados: ${bad.join(", ")}\nLos tests de aceptación no se tocan al implementar. Restaura con: node .harness/spec.mjs restore-tests ${task.id}` };
+}
+
+export async function runGates(task, cfg = readGatesConfig()) {
+  const failures = [];
+  const gates = [...cfg.gates];
+  if (task.frozen_tests && !gates.some((g) => g.name === "frozen-tests")) gates.unshift({ name: "frozen-tests", blocking: true });
+  for (const gate of gates) {
+    let res = gate.name === "diff-scope" ? diffScopeGate(task) : gate.name === "frozen-tests" ? frozenGate(task) : run(gate.cmd);
+    if (res.ok && gate.maxWarnings != null && gate.warningPattern) {
+      const n = (res.out.match(new RegExp(gate.warningPattern, "gm")) ?? []).length;
+      if (n > gate.maxWarnings) res = { ok: false, out: `${n} warnings (máx ${gate.maxWarnings})\n${res.out}` };
+    }
+    if (!res.ok) {
+      const log = saveLog(task, gate.name, res.out);
+      failures.push(`### Gate fallido: ${gate.name}\n${failureDigest(res.out)}${log ? `\n\nSalida completa: ${log}` : ""}`);
+      if (gate.blocking !== false) break;
+    }
+  }
+  return { passed: failures.length === 0, failureOutput: failures.join("\n\n") };
+}

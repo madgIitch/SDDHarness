@@ -1,0 +1,325 @@
+// CLI del ciclo de vida de una feature. Determinista: no lanza ningún LLM.
+import { writeFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { loadSpec, saveSpec, feature, commit, pendingDeps, otherActive } from "./common.mjs";
+import { readInterview, writeInterview, renderInterview, interviewPath, answersHash, ADV_PLACEHOLDER } from "./interview.mjs";
+import { testsReady as checkTestsReady, restoreFrozen, clearFrozen, reqTag } from "./testfirst.mjs";
+
+const SPECDIR = "spec";
+export const DIMENSIONS = ["data_model", "error_states", "edge_cases", "auth_secrets", "external_contracts", "ui_states", "rollback_compat", "tests"];
+
+// Pregunta base por dimensión: el agente de la sesión la sustituye por una concreta.
+const DIM_PROMPTS = {
+  data_model: "¿Qué datos, tipos o esquemas cambian o se crean, y quién es su fuente de verdad?",
+  error_states: "¿Qué puede fallar y qué ve o hace el sistema en cada caso?",
+  edge_cases: "¿Qué entradas límite, vacías o concurrentes hay que contemplar?",
+  auth_secrets: "¿Qué credenciales, permisos o secretos intervienen y dónde viven?",
+  external_contracts: "¿Qué contratos con APIs, paquetes o servicios externos se tocan o se exponen?",
+  ui_states: "¿Qué estados de interfaz (carga, vacío, error) cambian?",
+  rollback_compat: "¿Cómo se revierte y qué compatibilidad hacia atrás hay que mantener?",
+  tests: "¿Qué pruebas demuestran cada criterio de aceptación?",
+};
+
+function parseNumberedSection(md, heading) {
+  if (!md) return [];
+  const body = (md.split(`## ${heading}`)[1] || "").split("\n## ")[0];
+  const items = [];
+  let current = null;
+  for (const raw of body.split("\n")) {
+    const line = raw.trim();
+    if (!line) continue;
+    const n = line.match(/^\d+\.\s+(.*)$/);
+    if (n) { if (current) items.push(current.trim()); current = n[1]; } else if (current) current += ` ${line}`;
+  }
+  if (current) items.push(current.trim());
+  return items;
+}
+function parseScopeSection(md) {
+  if (!md) return [];
+  const body = (md.split("## Scope propuesto")[1] || "").split("\n## ")[0];
+  return body.split("\n").map((l) => l.trim().match(/^-\s+`?([^`]+)`?$/)?.[1]?.trim()).filter(Boolean);
+}
+
+function dimList(intv, dims) {
+  if (!intv?.dimensions) return [];
+  return dims.filter((d) => intv.dimensions[d] && (intv.dimensions[d].notes || intv.dimensions[d].addressed))
+    .map((d) => `- **${d}:** ${intv.dimensions[d].notes || "ok"}`);
+}
+
+// Spec aprobado → spec/<id>-<name>/{requirements,design,tasks}.md
+function writeSpecFolder(f, intv) {
+  const dir = `${SPECDIR}/${f.id}-${f.name}`;
+  mkdirSync(dir, { recursive: true });
+  const meta = `- name: \`${f.name}\` · priority: ${f.priority ?? "-"} · sdd: ${f.sdd === false ? "false" : "true"} · test-first: ${f.test_first ? "sí" : "no"}\n- aprobado por: ${f.approved_by} · ${f.approved_at}`;
+
+  const req = [`# ${f.id} · ${f.title} — Requisitos`, "", meta, "", "## Contexto", "", f.description ?? "", ""];
+  if (f.acceptance?.length) { req.push("## Requisitos funcionales", ""); f.acceptance.forEach((a, i) => req.push(`R${i + 1}. ${a}`)); req.push(""); }
+  const cons = dimList(intv, ["error_states", "auth_secrets", "rollback_compat"]);
+  if (cons.length) req.push("## Restricciones", "", ...cons, "");
+  writeFileSync(`${dir}/requirements.md`, req.join("\n") + "\n");
+
+  const des = [`# ${f.id} · ${f.title} — Diseño`, ""];
+  if (f.scope?.length) des.push("## Scope (archivos que puede tocar)", "", ...f.scope.map((s) => `- \`${s}\``), "");
+  const dd = dimList(intv, ["data_model", "external_contracts", "edge_cases", "ui_states"]);
+  if (dd.length) des.push("## Enfoque", "", ...dd, "");
+  if (intv?.answers && Object.keys(intv.answers).length) des.push("## Decisiones de la entrevista", "", ...Object.entries(intv.answers).map(([k, v]) => `- **${k}:** ${v}`), "");
+  if (intv?.adversarial?.items?.length) des.push("## Revisión adversarial (ambigüedades y suposiciones)", "", ...intv.adversarial.items.map((i) => `- ${i}`), "");
+  writeFileSync(`${dir}/design.md`, des.join("\n") + "\n");
+
+  const tk = [`# ${f.id} · ${f.title} — Tareas`, ""];
+  if (f.test_first) {
+    tk.push("## Fase 1 · Tests de aceptación (rol `.harness/roles/test-author.md`)", "",
+      "Tests escritos sin implementación, que FALLAN, etiquetados con su criterio. Cierra con `spec.mjs tests-ready`.", "");
+    (f.acceptance ?? []).forEach((a, i) => tk.push(`- [ ] Test ${reqTag(f.id, i + 1)} — ${a}`));
+    tk.push("", "## Fase 2 · Implementación (rol `.harness/roles/implementer.md`)", "", "Los tests de la fase 1 están congelados: no se modifican.", "");
+  } else tk.push("Checklist de implementación. El agente marca [x] al completar; los gates verifican.", "");
+  if (f.acceptance?.length) f.acceptance.forEach((a, i) => tk.push(`- [ ] (T${i + 1}) ${a}  ↔ R${i + 1}`));
+  else tk.push(`- [ ] ${f.description ?? f.title}`);
+  if (!f.test_first) tk.push("- [ ] Tests que cubran los criterios de aceptación");
+  writeFileSync(`${dir}/tasks.md`, tk.join("\n") + "\n");
+  return dir;
+}
+
+function appendOnce(path, marker, lines) {
+  mkdirSync("docs", { recursive: true });
+  const current = existsSync(path) ? readFileSync(path, "utf8") : "";
+  if (current.includes(marker)) return;
+  writeFileSync(path, `${current.trimEnd()}\n\n${lines.join("\n")}\n`);
+}
+
+// Cada aprobación alimenta docs/ con contexto durable.
+function writeDocsFromSpec(f, intv) {
+  const marker = `<!-- harness:${f.id} -->`;
+  const title = f.title ?? f.name ?? f.id;
+  const scope = (f.scope ?? []).map((s) => `  - \`${s}\``);
+  const approach = dimList(intv, ["data_model", "external_contracts", "edge_cases", "ui_states"]);
+  appendOnce("docs/ARCHITECTURE.md", marker, [marker, `## ${f.id} · ${title}`, "", f.description ?? "", "", "### Scope aprobado", "",
+    ...(scope.length ? scope : ["  - (sin scope declarado)"]), "", ...(approach.length ? ["### Contexto técnico", "", ...approach, ""] : [])]);
+  const decisions = dimList(intv, ["auth_secrets", "rollback_compat", "tests"]);
+  const assumptions = (intv?.adversarial?.items ?? []).filter((i) => i.startsWith("⚠️")).map((i) => `- ${i}`);
+  appendOnce("docs/DECISIONS.md", marker, [marker, `## ${new Date().toISOString().slice(0, 10)} · ${f.id} aprobado`, "",
+    `Contexto: se aprobó el spec \`${f.id}\` (${title}).`, "",
+    ...(decisions.length ? ["Decisiones registradas:", "", ...decisions, ""] : ["Decisión: implementar según el spec aprobado.", ""]),
+    ...(assumptions.length ? ["Suposiciones aceptadas:", "", ...assumptions, ""] : []),
+    "Consecuencia: futuras features deben respetar este contrato salvo nuevo ADR."]);
+}
+
+// Plantilla de entrevista (sin IA). El agente la rellena con el dev y luego corre `answer`.
+function interview(id) {
+  const spec = loadSpec();
+  const f = feature(spec, id);
+  if (f.sdd === false) { console.log(`Feature ${id} es sdd:false → sin entrevista. Apruébala: spec.mjs approve ${id}`); return; }
+  const path = interviewPath(f);
+  if (existsSync(path)) { console.log(`La entrevista ya existe: ${path} (no se sobrescribe). Edítala y corre: spec.mjs answer ${id}`); return; }
+  const dimensions = Object.fromEntries(DIMENSIONS.map((d) => [d, { addressed: false, question: DIM_PROMPTS[d] }]));
+  writeInterview(f, renderInterview(f, { dimensions, scope: f.scope ?? [], acceptance: f.acceptance ?? [], adversarialRaw: ADV_PLACEHOLDER }));
+  console.log(`Plantilla creada en ${path}.`);
+  console.log(`Rellénala (pregunta concreta y **R:** por dimensión; pasa a ✅ las cubiertas), haz la revisión adversarial y corre: spec.mjs answer ${id}`);
+}
+
+// Valida la entrevista editada. Una dimensión cuenta como cubierta si está en ✅ o tiene respuesta **R:**.
+function answer(id) {
+  const spec = loadSpec();
+  const f = feature(spec, id);
+  refuseParked(f);
+  if (f.spec_approved) {
+    if (!["pending", "spec_ready", "blocked"].includes(f.status)) throw new Error(`Feature ${id} ya está en ${f.status}: su spec no se reabre. Revierte o crea una feature nueva.`);
+    // Reabrir la entrevista retira la aprobación: el dev tiene que volver a aprobar lo que cambie.
+    f.spec_approved = false; delete f.approved_by; delete f.approved_at; delete f.answers_hash; f.status = "pending";
+    saveSpec(spec);
+    console.log(`⚠️  Feature ${id} estaba aprobada: se retira la aprobación hasta que el dev vuelva a aprobar.`);
+  }
+  const prior = readInterview(f);
+  if (!prior.md) throw new Error(`No existe ${interviewPath(f)}. Corre antes: spec.mjs interview ${id}`);
+  const acceptance = parseNumberedSection(prior.md, "Acceptance propuesto");
+  const scope = parseScopeSection(prior.md);
+  const dimensions = {};
+  for (const d of DIMENSIONS) {
+    const cur = prior.dimensions[d] ?? {};
+    dimensions[d] = { addressed: cur.addressed === true || Boolean(prior.answers[d]), notes: cur.notes && cur.notes !== "pendiente" ? cur.notes : "", question: prior.questions[d] ?? DIM_PROMPTS[d] };
+  }
+  writeInterview(f, renderInterview(f, { dimensions, scope, acceptance, adversarialRaw: prior.adversarial.raw ?? ADV_PLACEHOLDER }, prior.answers, prior.questions));
+  const missing = DIMENSIONS.filter((d) => !dimensions[d].addressed);
+  if (missing.length) {
+    console.log(`Feature ${id} aún NO está lista — dimensiones sin cubrir:`);
+    missing.forEach((d) => console.log(`  [${d}] ${dimensions[d].question}`));
+    return;
+  }
+  if (!acceptance.length) throw new Error(`Falta "Acceptance propuesto" en ${interviewPath(f)}.`);
+  if (!scope.length) throw new Error(`Falta "Scope propuesto" en ${interviewPath(f)}.`);
+  if (spec.rules.adversarial_review && !prior.adversarial.ok) {
+    console.log(`Feature ${id}: dimensiones cubiertas, pero falta cerrar la revisión adversarial en ${interviewPath(f)}:`);
+    (prior.adversarial.pending.length ? prior.adversarial.pending : ["(sección vacía)"]).forEach((p) => console.log(`  - ${p}`));
+    console.log("Hazla con contexto limpio (rol .harness/roles/spec-critic.md) y marca cada punto con ✅ (resuelta) o ⚠️ (suposición).");
+    return;
+  }
+  f.acceptance = acceptance; f.scope = scope; f.status = "spec_ready";
+  saveSpec(spec);
+  console.log(`Feature ${id} → spec_ready. El dev la aprueba con: spec.mjs approve ${id}`);
+}
+
+// Una feature apartada o pospuesta no se toca con answer / force-ready: primero unshelve / unpostpone.
+const PARKED = ["shelved", "postponed"];
+const refuseParked = (f) => { if (PARKED.includes(f.status)) throw new Error(`Feature ${f.id} está ${f.status === "shelved" ? "apartada (shelved): reactívala con unshelve" : "pospuesta (postponed): reactívala con unpostpone"} antes de seguir con su entrevista.`); };
+
+function forceReady(id) {
+  const spec = loadSpec();
+  const f = feature(spec, id);
+  refuseParked(f);
+  if (f.sdd === false) { console.log(`Feature ${id} es sdd:false; usa approve directo.`); return; }
+  const prior = readInterview(f);
+  const acceptance = parseNumberedSection(prior.md, "Acceptance propuesto");
+  const scope = parseScopeSection(prior.md);
+  if (!acceptance.length) throw new Error(`No hay "Acceptance propuesto" en ${interviewPath(f)}.`);
+  if (!scope.length) throw new Error(`No hay "Scope propuesto" en ${interviewPath(f)}.`);
+  Object.assign(f, { acceptance, scope, status: "spec_ready", manual_spec_ready: true, manual_spec_ready_at: new Date().toISOString(),
+    manual_spec_ready_reason: "Dev override: marcada como suficientemente especificada pese a dimensiones o revisión adversarial pendientes." });
+  saveSpec(spec);
+  console.log(`Feature ${id} → spec_ready por override manual. Revisa y aprueba: spec.mjs approve ${id}`);
+}
+
+function approve(id) {
+  const spec = loadSpec();
+  const f = feature(spec, id);
+  const by = process.env.USER || process.env.USERNAME || "dev";
+  let intv = null;
+  if (f.sdd !== false) {
+    if (f.status !== "spec_ready") throw new Error(`Feature ${id} debe estar en spec_ready (está en ${f.status}). Completa la entrevista.`);
+    intv = readInterview(f);
+    f.answers_hash = answersHash(intv.answers);
+  }
+  f.test_first = f.sdd !== false && spec.rules.test_first === true;
+  Object.assign(f, { spec_approved: true, approved_by: by, approved_at: new Date().toISOString() });
+  saveSpec(spec);
+  const dir = writeSpecFolder(f, intv);
+  writeDocsFromSpec(f, intv);
+  commit(["spec.json", dir, "docs"], `spec: approve #${f.id} ${f.name}`);
+  console.log(`Feature ${id} aprobada por ${by}. Spec durable en ${dir}/ (requirements, design, tasks).`);
+  console.log(`Para empezar: node .harness/spec.mjs start ${id}`);
+}
+
+// Empieza a trabajar en una feature aprobada: testing (test-first) o in_progress.
+export function startFeature(spec, f) {
+  if (f.spec_approved !== true) throw new Error(`Feature ${f.id} no está aprobada (el dev corre spec.mjs approve ${f.id}).`);
+  if (PARKED.includes(f.status)) throw new Error(`Feature ${f.id} está ${f.status}.`);
+  if (!["pending", "spec_ready", "blocked"].includes(f.status)) throw new Error(`Feature ${f.id} está en ${f.status}: no se puede empezar.`);
+  const deps = pendingDeps(spec, f);
+  if (deps.length) throw new Error(`Feature ${f.id} depende de ${deps.join(", ")}, que aún no están en done.`);
+  const other = otherActive(spec, f);
+  if (other) throw new Error(`Una feature a la vez: ${other.id} (${other.name}) está en ${other.status}. Ciérrala (done), apártala o revierte antes de empezar ${f.id}.`);
+  f.status = f.test_first ? "testing" : "in_progress";
+  f.started_at = new Date().toISOString();
+}
+
+function start(id) {
+  const spec = loadSpec();
+  const f = feature(spec, id);
+  startFeature(spec, f);
+  saveSpec(spec);
+  if (f.status === "testing") {
+    console.log(`Feature ${id} → testing. Fase 1: tests de aceptación con contexto limpio (rol .harness/roles/test-author.md).`);
+    console.log(`  Un test por criterio como mínimo, etiquetado ${reqTag(f.id, 1)} … ${reqTag(f.id, f.acceptance?.length ?? 1)}. Sin tocar código de producción.`);
+    console.log(`  Cierra con: node .harness/spec.mjs tests-ready ${id}`);
+  } else console.log(`Feature ${id} → in_progress. Implementa y cierra con: node .harness/orchestrator.mjs --verify ${id}`);
+}
+
+function testsReadyCmd(id) {
+  const spec = loadSpec();
+  const f = feature(spec, id);
+  if (f.status !== "testing") throw new Error(`Feature ${id} no está en testing (está en ${f.status}).`);
+  const res = checkTestsReady(spec, f);
+  if (!res.ok) { console.error(`Feature ${id} sigue en testing:`); res.problems.forEach((p) => console.error(`  - ${p}`)); process.exit(1); }
+  saveSpec(spec);
+  console.log(`Feature ${id} → in_progress. Tests congelados (${res.files.length}): ${res.files.join(", ")}`);
+  if (!res.red.scoped) console.log("  ⚠️  Sin testFileCmd en gates.config.json: el rojo se comprobó con la suite entera (más débil). Añade testFileCmd con {files}.");
+  console.log(`  Fase 2: implementa (rol .harness/roles/implementer.md) sin tocar esos tests y cierra con: node .harness/orchestrator.mjs --verify ${id}`);
+}
+
+function restoreTests(id) {
+  const spec = loadSpec();
+  const f = feature(spec, id);
+  const restored = restoreFrozen(f);
+  console.log(restored.length ? `Restaurados: ${restored.join(", ")}` : `Feature ${id} no tiene tests congelados.`);
+}
+
+function done(id, flags) {
+  const spec = loadSpec();
+  const f = feature(spec, id);
+  if (f.status !== "review_pending") throw new Error(`Feature ${id} no está en review_pending (está en ${f.status}).`);
+  const reviewPath = `progress/diffreview_${f.name}.md`;
+  if (spec.rules.diff_review && f.sdd !== false && !flags.includes("--sin-revision")) {
+    const txt = existsSync(reviewPath) ? readFileSync(reviewPath, "utf8") : "";
+    const verdict = txt.match(/Veredicto:\s*\**\s*(APROBADO|CAMBIOS)/i)?.[1]?.toUpperCase();
+    if (!verdict) throw new Error(`Falta la revisión del diff en ${reviewPath} (rol .harness/roles/diff-reviewer.md, con una línea "Veredicto: APROBADO" o "Veredicto: CAMBIOS"). Para saltarla: spec.mjs done ${id} --sin-revision`);
+    if (verdict === "CAMBIOS") throw new Error(`La revisión del diff pide cambios (${reviewPath}). Corrige, vuelve a pasar --verify y repite la revisión.`);
+  }
+  f.status = "done"; f.done_at = new Date().toISOString();
+  saveSpec(spec);
+  clearFrozen(f);
+  commit(["spec.json", reviewPath], `chore: #${f.id} ${f.name} → done`);
+  console.log(`Feature ${id} → done.`);
+}
+
+// Apartar (decisión del dev): sale de la cola, conserva su spec, se puede reactivar.
+const SHELVABLE = ["pending", "spec_ready", "blocked", "testing"];
+function shelve(id, reason) {
+  const spec = loadSpec();
+  const f = feature(spec, id);
+  if (f.status === "shelved") throw new Error(`Feature ${id} ya está apartada.`);
+  if (!SHELVABLE.includes(f.status)) throw new Error(`Feature ${id} está en ${f.status}: solo se pueden apartar ${SHELVABLE.join(", ")}. Una feature implementada se cierra con done o se revierte con git revert.`);
+  const why = String(reason ?? "").trim();
+  if (why.length < 10) throw new Error('Indica el motivo (mínimo 10 caracteres): node .harness/spec.mjs shelve <id> "motivo".');
+  const dependents = spec.features.filter((x) => !["done", "shelved", "postponed"].includes(x.status) && (x.dependencies ?? []).map(String).includes(String(f.id)));
+  Object.assign(f, { shelved_from: f.status, status: "shelved", shelved_at: new Date().toISOString().slice(0, 10), shelved_reason: why });
+  saveSpec(spec);
+  commit(["spec.json"], `chore: #${f.id} ${f.name} → shelved`);
+  console.log(`Feature ${id} → shelved (estaba en ${f.shelved_from}). Reactivar: spec.mjs unshelve ${id}`);
+  if (dependents.length) console.log(`⚠️  Dependen de ella: ${dependents.map((x) => x.id).join(", ")}. No podrán empezar mientras no esté done.`);
+}
+function unshelve(id) {
+  const spec = loadSpec();
+  const f = feature(spec, id);
+  if (f.status !== "shelved") throw new Error(`Feature ${id} no está apartada (está en ${f.status}).`);
+  f.status = f.shelved_from === "pending" ? "pending" : "spec_ready";
+  delete f.shelved_from; delete f.shelved_at; delete f.shelved_reason;
+  saveSpec(spec);
+  commit(["spec.json"], `chore: #${f.id} ${f.name} → ${f.status} (reactivada)`);
+  console.log(`Feature ${id} reactivada → ${f.status}.`);
+}
+
+// Posponer: el spec es bueno pero hoy no hace falta; espera un DISPARADOR observable.
+const POSTPONABLE = ["pending", "spec_ready", "blocked", "testing"];
+function postpone(id, trigger) {
+  const spec = loadSpec();
+  const f = feature(spec, id);
+  if (f.status === "postponed") throw new Error(`Feature ${id} ya está pospuesta.`);
+  if (f.status === "shelved") throw new Error(`Feature ${id} está apartada (shelved): reactívala con unshelve antes de posponerla.`);
+  if (!POSTPONABLE.includes(f.status)) throw new Error(`Feature ${id} está en ${f.status}: solo se pueden posponer ${POSTPONABLE.join(", ")}.`);
+  const when = String(trigger ?? "").trim();
+  if (when.length < 10) throw new Error('Indica el disparador, lo observable que dirá «ahora sí» (mínimo 10 caracteres): node .harness/spec.mjs postpone <id> "cuando …".');
+  const dependents = spec.features.filter((x) => !["done", "shelved", "postponed"].includes(x.status) && (x.dependencies ?? []).map(String).includes(String(f.id)));
+  Object.assign(f, { postponed_from: f.status, status: "postponed", postponed_at: new Date().toISOString().slice(0, 10), postponed_trigger: when });
+  saveSpec(spec);
+  commit(["spec.json"], `chore: #${f.id} ${f.name} → postponed`);
+  console.log(`Feature ${id} → postponed (estaba en ${f.postponed_from}). Disparador: ${when}`);
+  if (dependents.length) console.log(`⚠️  Dependen de ella: ${dependents.map((x) => x.id).join(", ")}. No podrán empezar mientras esté pospuesta.`);
+}
+function unpostpone(id) {
+  const spec = loadSpec();
+  const f = feature(spec, id);
+  if (f.status !== "postponed") throw new Error(`Feature ${id} no está pospuesta (está en ${f.status}).`);
+  f.status = f.postponed_from === "pending" ? "pending" : "spec_ready";
+  delete f.postponed_from; delete f.postponed_at; delete f.postponed_trigger;
+  saveSpec(spec);
+  commit(["spec.json"], `chore: #${f.id} ${f.name} → ${f.status} (reactivada)`);
+  console.log(`Feature ${id} reactivada → ${f.status}.`);
+}
+
+const USAGE = 'Uso: node .harness/spec.mjs <interview|answer|force-ready|approve|start|tests-ready|restore-tests|done|unshelve|unpostpone> <id>  |  done <id> [--sin-revision]  |  shelve <id> "motivo"  |  postpone <id> "disparador"';
+const isMain = process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, "/").split("/").pop());
+if (isMain) {
+  const [cmd, id, ...rest] = process.argv.slice(2);
+  const cmds = { interview, answer, "force-ready": forceReady, approve, start, "tests-ready": testsReadyCmd, "restore-tests": restoreTests,
+    done: (x) => done(x, rest), shelve: (x) => shelve(x, rest.join(" ")), unshelve, postpone: (x) => postpone(x, rest.join(" ")), unpostpone };
+  if (!cmds[cmd] || !id) { console.log(USAGE); process.exit(1); }
+  try { cmds[cmd](id); } catch (e) { console.error(`❌ ${e.message}`); process.exit(1); }
+}
