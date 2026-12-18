@@ -60,6 +60,8 @@ interview → critique → (crítico con contexto limpio, dev decide los ❓) �
 | `node .harness/orchestrator.mjs --verify <id>` | Gates (incluye `frozen-tests` y `diff-scope`) → commit → `review_pending` |
 | `node .harness/spec.mjs done <id>` | Exige `progress/diffreview_<name>.md` con `Veredicto: APROBADO` |
 | `node .harness/spec.mjs restore-tests <id>` | Restaura los tests congelados |
+| `node .harness/spec.mjs test-support <id> <ruta>…` | (dev) Fixtures que se pueden escribir en la fase de tests |
+| `node .harness/spec.mjs test-patterns "<patrón>"…` | (dev) Patrones extra que cuentan como test |
 | `node .harness/orchestrator.mjs --dry-run` | Cola, en curso, dependencias, caducadas, apartadas, pospuestas |
 | `shelve`/`unshelve`, `postpone`/`unpostpone` | Apartar o posponer (con motivo o disparador) |
 

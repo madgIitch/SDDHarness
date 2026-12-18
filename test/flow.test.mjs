@@ -216,6 +216,27 @@ test("flujo test-first completo: rojo, congelado, verify, revisión del diff y d
   assert.equal(git(dir, "status", "--porcelain").trim(), "", "todo commiteado; logs y frozen ignorados");
 });
 
+test("tests-ready ignora un upgrade del harness sin commitear y orienta con test-patterns / test-support", () => {
+  const dir = makeRepo();
+  addFeatures(dir, [FEATURE]);
+  approveFeature(dir, FEATURE);
+  spec(dir, "start", "1");
+  write(dir, "HARNESS.md", read(dir, "HARNESS.md") + "\n<!-- upgrade -->\n");
+  write(dir, ".harness/spec.mjs", read(dir, ".harness/spec.mjs") + "\n// upgrade\n");
+  write(dir, "checks/sum_test.mjs", SUM_TESTS.replace("../src", "../src"));
+  write(dir, "fixtures/data.json", "{}");
+  let r = spec(dir, "tests-ready", "1");
+  assert.match(r.out, /Parecen tests[\s\S]*checks\/sum_test\.mjs/);
+  assert.doesNotMatch(r.out, /HARNESS\.md/, "los ficheros del harness no cuentan");
+  assert.match(r.out, /Fuera de los patrones de test: fixtures\/data\.json\. /, "solo el fixture, no .harness/spec.mjs");
+  assert.match(r.out, /test-support 1 <ruta>/);
+  assert.equal(spec(dir, "test-patterns", "**/*_test.mjs").status, 0);
+  assert.equal(spec(dir, "test-support", "1", "fixtures/**").status, 0);
+  r = spec(dir, "tests-ready", "1");
+  assert.equal(r.status, 0, r.out);
+  assert.deepEqual(Object.keys(readJson(dir, "spec.json").features[0].frozen_tests), ["checks/sum_test.mjs"]);
+});
+
 test("tests-ready rechaza tests que ya pasan sin implementación", () => {
   const dir = makeRepo();
   addFeatures(dir, [FEATURE]);

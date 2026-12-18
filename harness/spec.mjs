@@ -286,6 +286,25 @@ function testsReadyCmd(id) {
   console.log(`  Fase 2: implementa (rol .harness/roles/implementer.md) sin tocar esos tests y cierra con: node .harness/orchestrator.mjs --verify ${id}`);
 }
 
+// (dev) Fixtures o datos que el autor de tests puede escribir en la fase testing. No cuentan como tests.
+function testSupport(id, paths) {
+  if (!paths.length) throw new Error("Uso: spec.mjs test-support <id> <ruta>… (admite globs)");
+  const spec = loadSpec();
+  const f = feature(spec, id);
+  f.test_support = [...new Set([...(f.test_support ?? []), ...paths])];
+  saveSpec(spec);
+  commit(["spec.json"], `chore: #${f.id} test_support`);
+  console.log(`Feature ${id}: test_support = ${f.test_support.join(", ")}`);
+}
+// (dev) Patrones extra que cuentan como test en todo el repo.
+function testPatterns(patterns) {
+  const spec = loadSpec();
+  spec.rules.test_patterns = [...new Set([...spec.rules.test_patterns, ...patterns])];
+  saveSpec(spec);
+  commit(["spec.json"], "chore: test_patterns");
+  console.log(`test_patterns = ${spec.rules.test_patterns.join(", ")}`);
+}
+
 function restoreTests(id) {
   const spec = loadSpec();
   const f = feature(spec, id);
@@ -366,11 +385,11 @@ function unpostpone(id) {
   console.log(`Feature ${id} reactivada → ${f.status}.`);
 }
 
-const USAGE = 'Uso: node .harness/spec.mjs <interview|critique|answer|force-ready|approve|start|tests-ready|restore-tests|done|unshelve|unpostpone> <id>  |  critique <id> [--sellar]  |  done <id> [--sin-revision]  |  shelve <id> "motivo"  |  postpone <id> "disparador"';
+const USAGE = 'Uso: node .harness/spec.mjs <interview|critique|answer|force-ready|approve|start|tests-ready|restore-tests|done|unshelve|unpostpone> <id>  |  critique <id> [--sellar]  |  test-support <id> <ruta>…  |  test-patterns <patrón>…  |  done <id> [--sin-revision]  |  shelve <id> "motivo"  |  postpone <id> "disparador"';
 const isMain = process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, "/").split("/").pop());
 if (isMain) {
   const [cmd, id, ...rest] = process.argv.slice(2);
-  const cmds = { interview, critique: (x) => critique(x, rest), answer, "force-ready": forceReady, approve, start, "tests-ready": testsReadyCmd, "restore-tests": restoreTests,
+  const cmds = { interview, critique: (x) => critique(x, rest), "test-support": (x) => testSupport(x, rest), "test-patterns": (x) => testPatterns([x, ...rest]), answer, "force-ready": forceReady, approve, start, "tests-ready": testsReadyCmd, "restore-tests": restoreTests,
     done: (x) => done(x, rest), shelve: (x) => shelve(x, rest.join(" ")), unshelve, postpone: (x) => postpone(x, rest.join(" ")), unpostpone };
   if (!cmds[cmd] || !id) { console.log(USAGE); process.exit(1); }
   try { cmds[cmd](id); } catch (e) { console.error(`❌ ${e.message}`); process.exit(1); }

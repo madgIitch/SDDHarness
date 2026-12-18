@@ -25,6 +25,11 @@ export const DEFAULT_RULES = {
 
 // Rutas que el harness permite tocar siempre (memoria y estado propio).
 export const ALWAYS = ["docs/", "spec/", "progress/", ".harness/interviews/", "spec.json"];
+// Ficheros que instala/regenera `sddharness upgrade`. Un upgrade sin commitear no debe bloquear tests-ready ni diff-scope.
+export const MANAGED = ["HARNESS.md", ".harness/VERSION", ".harness/*.mjs", ".harness/hooks/", ".harness/roles/", ".claude/agents/sdd-*.md"];
+// Lo que el agente nunca edita a mano (lo hace cumplir el hook guard). El resto de .harness/ es del repo.
+export const PROTECTED = ["spec.json", ".harness/*.mjs", ".harness/VERSION", ".harness/gates.config.json", ".harness/hooks/", ".harness/roles/",
+  ".harness/frozen/", ".harness/logs/", ".harness/harness-state.json", ".claude/settings.json", ".claude/agents/sdd-*.md"];
 
 // Otro git en marcha (el `git status` del prompt del terminal, el editor, un agente en paralelo) crea
 // .git/index.lock un instante. No es un error real: se reintenta con espera creciente (~10 s en total).
@@ -95,14 +100,24 @@ export const sha256 = (buf) => "sha256:" + createHash("sha256").update(buf).dige
 export const fileHash = (p) => (existsSync(p) ? sha256(readFileSync(p)) : null);
 export const toPosix = (p) => p.replace(/\\/g, "/");
 
-// Glob mínimo: **, *, y prefijos con / final.
+// Glob: `**/` (cero o más carpetas), `**`, `*` (dentro de una carpeta), `?`; sin comodines, ruta exacta o prefijo con / final.
+// Se traduce carácter a carácter: sustituir por pasos rompía `**/` (el `*` de `.*` se volvía a sustituir).
+export function globToRegex(pattern) {
+  let re = "";
+  for (let i = 0; i < pattern.length; i++) {
+    const c = pattern[i];
+    if (c === "*" && pattern[i + 1] === "*") {
+      if (pattern[i + 2] === "/") { re += "(?:.*/)?"; i += 2; } else { re += ".*"; i += 1; }
+    } else if (c === "*") re += "[^/]*";
+    else if (c === "?") re += "[^/]";
+    else re += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  }
+  return new RegExp(`^${re}$`);
+}
 export function matchesPattern(path, pattern) {
   path = toPosix(path);
-  if (!pattern.includes("*")) return path === pattern || (pattern.endsWith("/") && path.startsWith(pattern));
-  if (pattern.endsWith("/**") && !pattern.slice(0, -3).includes("*")) return path.startsWith(pattern.slice(0, -2));
-  const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
-  const re = escaped.replace(/\*\*\//g, "(?:.*/)?").replace(/\*\*/g, ".*").replace(/\*/g, "[^/]*");
-  return new RegExp(`^${re}$`).test(path);
+  if (!/[*?]/.test(pattern)) return path === pattern || (pattern.endsWith("/") && path.startsWith(pattern));
+  return globToRegex(pattern).test(path);
 }
 export const matchesAny = (path, patterns) => patterns.some((p) => matchesPattern(path, p));
 

@@ -1,7 +1,7 @@
 // Gates deterministas: comandos del repo + diff-scope + tests congelados.
 import { execSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { ALWAYS, changedFiles, matchesAny, readGatesConfig } from "./common.mjs";
+import { ALWAYS, MANAGED, changedFiles, matchesAny, readGatesConfig } from "./common.mjs";
 import { frozenViolations } from "./testfirst.mjs";
 
 // 64 MB: la salida completa de la suite no debe cortarse (el límite por defecto de execSync es 1 MB).
@@ -62,7 +62,7 @@ export function saveLog(task, gateName, out, dir = new URL("./logs/", import.met
 export function diffScopeGate(task) {
   const declared = task.scope ?? [];
   if (declared.length === 0) return { ok: true, out: "" };
-  const allowed = [...declared, ...ALWAYS, ...Object.keys(task.frozen_tests ?? {})];
+  const allowed = [...declared, ...ALWAYS, ...MANAGED, ...Object.keys(task.frozen_tests ?? {})];
   const outside = changedFiles().filter((f) => !matchesAny(f, allowed));
   return outside.length === 0 ? { ok: true, out: "" } : { ok: false, out: `Archivos fuera de scope: ${outside.join(", ")}` };
 }
