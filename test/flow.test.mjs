@@ -95,6 +95,48 @@ test("si el acceptance cambia después de la crítica, caduca; critique archiva 
   assert.match(r.out, /crítica adversarial no es válida/);
 });
 
+test("la crítica converge: ronda 2 solo verifica, no hay ronda 3 y el dev sella", () => {
+  const dir = makeRepo();
+  addFeatures(dir, [FEATURE]);
+  spec(dir, "interview", "1");
+  fillInterview(dir, FEATURE);
+  fillCritique(dir, FEATURE, ["❓ [R2] ¿NaN?", "❓ [R1] ¿decimales?"]);
+  const ip = ".harness/interviews/1-sum.md", cp = ".harness/interviews/1-sum.critique.md";
+  const edit = (from, to) => write(dir, ip, read(dir, ip).replace(from, to));
+
+  // Aceptar propuestas como ⚠️ sin tocar el acceptance: answer pasa, sin otra ronda.
+  write(dir, cp, read(dir, cp).replace("- ❓ [R2] ¿NaN?", "- ⚠️ [R2] suposición: NaN es número").replace("- ❓ [R1] ¿decimales?", "- ⚠️ [R1] menor: se admiten decimales"));
+  assert.match(spec(dir, "answer", "1").out, /spec_ready/);
+
+  // Reescribir el acceptance abre la ronda 2, de verificación, con los puntos anteriores.
+  edit("devuelve a + b", "devuelve a + b (decimales incluidos)");
+  let r = spec(dir, "critique", "1");
+  assert.match(r.out, /ronda 2 de 2/);
+  assert.match(r.out, /VERIFICACIÓN/);
+  assert.match(read(dir, cp), /## Ronda 2: verificación[\s\S]*⚠️ \[R2\] suposición: NaN es número/);
+  fillCritique(dir, FEATURE, ["✅ [R1] resuelta: decimales incluidos en R1"]);
+  assert.match(spec(dir, "answer", "1").out, /spec_ready/);
+
+  // Otro cambio: no hay ronda 3.
+  edit("(decimales incluidos)", "(decimales y negativos)");
+  r = spec(dir, "critique", "1");
+  assert.notEqual(r.status, 0);
+  assert.match(r.out, /No se lanza otra/);
+  assert.match(spec(dir, "answer", "1").out, /critique 1 --sellar/);
+
+  // Sellar: no con ❓ abiertos; sí cuando todo está decidido. approve lo enseña.
+  write(dir, cp, read(dir, cp).replace("- ✅ [R1] resuelta: decimales incluidos en R1", "- ❓ [R1] ¿negativos?"));
+  assert.match(spec(dir, "critique", "1", "--sellar").out, /No se puede sellar[\s\S]*Pendiente/);
+  write(dir, cp, read(dir, cp).replace("- ❓ [R1] ¿negativos?", "- ✅ [R1] resuelta: negativos incluidos en R1"));
+  r = spec(dir, "critique", "1", "--sellar");
+  assert.equal(r.status, 0, r.out);
+  assert.match(read(dir, cp), /^sellada: .* el crítico no revisó esos cambios/m);
+  assert.match(spec(dir, "answer", "1").out, /spec_ready/);
+  r = spec(dir, "approve", "1");
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /sellada:/);
+});
+
 test("upgrade instala los subagentes sdd-* de Claude Code a partir de los roles", () => {
   const dir = makeRepo();
   for (const r of ["spec-critic", "test-author", "diff-reviewer"]) {

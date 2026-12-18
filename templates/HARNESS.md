@@ -7,7 +7,7 @@ Este repo usa un flujo SDD (Spec-Driven Development) controlado por `.harness/`.
 
 - El agente de la sesión entrevista, escribe tests e implementa. El harness **no lanza ningún LLM**: guarda estado, ejecuta gates deterministas y escribe memoria.
 - Si falta `.harness/`, instálalo con `npx -y github:madgIitch/SDDHarness init`.
-- No implementar una feature sin `spec_approved: true`. La aprobación (`approve`) y `force-ready` los decide el dev; el agente nunca los ejecuta por su cuenta.
+- No implementar una feature sin `spec_approved: true`. La aprobación (`approve`), `force-ready` y `critique --sellar` los decide el dev; el agente nunca los ejecuta por su cuenta.
 - **Una feature a la vez** (`testing`, `in_progress` o `review_pending`), y solo si sus `dependencies` están en `done`.
 - Respetar el `scope` aprobado. Siempre se permiten `docs/`, `spec/`, `progress/` y las entrevistas.
 - **Nunca editar a mano** `spec.json`, `.harness/gates.config.json` ni los scripts de `.harness/`: los cambios de estado van por `node .harness/spec.mjs …`.
@@ -35,7 +35,9 @@ Las fases críticas las hace un agente que **no ha visto** el trabajo anterior. 
    - El agente lee `docs/` y el código y rellena la entrevista con el dev: pregunta concreta por dimensión, `**R:**`, ✅ en las cubiertas, scope y acceptance testables.
    - `node .harness/spec.mjs critique <id>` prepara `.harness/interviews/<id>-<name>.critique.md`, ligado a la versión exacta del acceptance.
    - Lanza el crítico con contexto limpio (subagente `sdd-spec-critic`). Devuelve puntos `❓ [Rn]` con una propuesta para cada uno.
-   - El dev decide cada ❓ → ✅ resuelta o ⚠️ suposición. **Si eso cambia el acceptance, la crítica caduca**: `critique` otra vez (archiva la ronda anterior) y crítico nuevo.
+   - El dev decide cada ❓. Aceptar la propuesta del crítico como `⚠️ [Rn] suposición: …` **no cambia el acceptance ni obliga a otra ronda**: es lo normal para los detalles.
+   - Solo si se reescribe el acceptance la crítica caduca: `critique` otra vez abre la **ronda 2, de verificación** (comprueba las resoluciones, no busca huecos nuevos).
+   - Como máximo 2 rondas (`rules.max_critique_rounds`). Después no se lanza otro crítico: el dev sella con `node .harness/spec.mjs critique <id> --sellar` (el agente no lo ejecuta por su cuenta, igual que `approve`).
    - `node .harness/spec.mjs answer <id>` valida (determinista): dimensiones, scope, acceptance y crítica vigente, sin ❓ y con cada punto ligado a un criterio → `spec_ready`.
 2. **Aprobar** (dev): `node .harness/spec.mjs approve <id>` muestra las suposiciones (⚠️) que se aprueban y escribe `spec/<id>-<name>/{requirements,design,tasks,critique}.md`.
 3. **Empezar**: `node .harness/spec.mjs start <id>` → `testing` (o `in_progress` si la feature no es test-first).

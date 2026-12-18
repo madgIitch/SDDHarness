@@ -3,7 +3,7 @@ import { writeFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { loadSpec, saveSpec, feature, commit, pendingDeps, otherActive } from "./common.mjs";
 import { readInterview, writeInterview, renderInterview, interviewPath, answersHash, ADV_PLACEHOLDER } from "./interview.mjs";
 import { testsReady as checkTestsReady, restoreFrozen, clearFrozen, reqTag } from "./testfirst.mjs";
-import { prepareCritique, validateCritique, critiquePath, acceptanceHash } from "./critique.mjs";
+import { prepareCritique, validateCritique, critiquePath, acceptanceHash, sealCritique } from "./critique.mjs";
 
 const SPECDIR = "spec";
 export const DIMENSIONS = ["data_model", "error_states", "edge_cases", "auth_secrets", "external_contracts", "ui_states", "rollback_compat", "tests"];
@@ -153,9 +153,9 @@ function answer(id) {
     if (!crit.ok) {
       console.log(`Feature ${id}: dimensiones cubiertas, pero la crítica adversarial no está lista:`);
       crit.problems.forEach((p) => console.log(`  - ${p}`));
-      console.log(crit.exists && !crit.stale
-        ? `Completa ${critiquePath(f)} (lo hace el crítico con contexto limpio; las decisiones abiertas, el dev).`
-        : `Corre: node .harness/spec.mjs critique ${id}  y lanza el subagente sdd-spec-critic (o una sesión nueva con .harness/roles/spec-critic.md). No la escribas tú: tú redactaste el acceptance.`);
+      if (crit.exists && !crit.stale) console.log(`Completa ${critiquePath(f)}: el crítico (contexto limpio) señala; el dev decide cada ❓. Aceptar una propuesta como "⚠️ [Rn] suposición: …" no cambia el acceptance ni obliga a otra ronda.`);
+      else if (crit.stale && crit.rounds >= (spec.rules.max_critique_rounds ?? 2)) console.log(`Ya van ${crit.rounds} ronda(s). Si los cambios solo aplican lo decidido en la crítica, el dev la sella: node .harness/spec.mjs critique ${id} --sellar`);
+      else console.log(`Corre: node .harness/spec.mjs critique ${id}  y lanza el subagente sdd-spec-critic (o una sesión nueva con .harness/roles/spec-critic.md). No la escribas tú: tú redactaste el acceptance.`);
       return;
     }
   }
@@ -165,7 +165,7 @@ function answer(id) {
 }
 
 // Prepara la crítica adversarial del acceptance actual (archiva la ronda anterior si el acceptance cambió).
-function critique(id) {
+function critique(id, flags = []) {
   const spec = loadSpec();
   const f = feature(spec, id);
   refuseParked(f);
@@ -174,13 +174,29 @@ function critique(id) {
   if (!prior.md) throw new Error(`No existe ${interviewPath(f)}. Corre antes: spec.mjs interview ${id}`);
   const acceptance = parseNumberedSection(prior.md, "Acceptance propuesto");
   if (!acceptance.length) throw new Error(`Falta "Acceptance propuesto" en ${interviewPath(f)}: no hay nada que criticar.`);
-  const res = prepareCritique(f, acceptance);
+  if (flags.includes("--sellar")) {
+    const s = sealCritique(f, acceptance);
+    if (!s.ok) throw new Error(`No se puede sellar:\n  - ${s.problems.join("\n  - ")}`);
+    console.log(`Crítica sellada (ronda ${s.rounds})${s.stale ? ": el acceptance actual se da por revisado sin otra ronda" : ""}. Siguiente: spec.mjs answer ${id}`);
+    return;
+  }
+  const max = spec.rules.max_critique_rounds ?? 2;
+  const res = prepareCritique(f, acceptance, { maxRounds: max });
+  if (res.refused) {
+    console.log(`Ya hubo ${res.round} ronda(s) de crítica (máximo ${max}). No se lanza otra: un crítico nuevo siempre encuentra algo más fino.`);
+    console.log("El dev decide lo que queda:");
+    console.log(`  - Si los cambios del acceptance solo aplican lo decidido en la crítica: node .harness/spec.mjs critique ${id} --sellar`);
+    console.log(`  - Si el spec ha cambiado de verdad (otra feature, otro alcance): sube rules.max_critique_rounds o divide la feature.`);
+    process.exitCode = 1;
+    return;
+  }
   if (res.archived) console.log(`El acceptance cambió: la ronda anterior queda en ${res.archived}.`);
-  console.log(res.created ? `Plantilla de crítica en ${res.path} (R1…R${acceptance.length}).` : `La crítica de este acceptance ya existe: ${res.path}.`);
+  console.log(res.created ? `Plantilla de crítica (ronda ${res.round} de ${max}) en ${res.path} (R1…R${acceptance.length}).` : `La crítica de este acceptance ya existe: ${res.path}.`);
+  if (res.round > 1) console.log("Ronda de VERIFICACIÓN: el crítico solo comprueba las resoluciones de la ronda anterior, no busca huecos nuevos.");
   console.log("Lánzala con CONTEXTO LIMPIO, no la escribas tú:");
   console.log(`  - Claude Code: usa el subagente sdd-spec-critic con la feature ${id}.`);
   console.log("  - Otros agentes: sesión nueva con el prompt de .harness/roles/spec-critic.md.");
-  console.log(`Las ambigüedades abiertas (❓) las decide el dev. Si eso cambia el acceptance, repite: spec.mjs critique ${id}`);
+  console.log("Después el dev decide cada ❓: aceptar la propuesta como `⚠️ [Rn] suposición: …` NO cambia el acceptance y no obliga a otra ronda.");
 }
 
 // Una feature apartada o pospuesta no se toca con answer / force-ready: primero unshelve / unpostpone.
@@ -218,7 +234,7 @@ function approve(id) {
     f.answers_hash = answersHash(intv.answers);
     if (crit.exists) { f.critique_hash = acceptanceHash(f.acceptance); f.critique_rounds = crit.rounds; }
     // El dev es el último filtro: ve lo que aprueba.
-    console.log(`Crítica adversarial: ${crit.exists ? `ronda ${crit.rounds}, ${crit.items.length} punto(s)` : "no hay"}${f.manual_spec_ready ? " (spec_ready por override manual)" : ""}.`);
+    console.log(`Crítica adversarial: ${crit.exists ? `ronda ${crit.rounds}, ${crit.items.length} punto(s)` : "no hay"}${crit.sealed ? ` — sellada: ${crit.sealed}` : ""}${f.manual_spec_ready ? " (spec_ready por override manual)" : ""}.`);
     if (crit.assumptions.length) { console.log("Suposiciones que apruebas:"); crit.assumptions.forEach((a) => console.log(`  ${a}`)); }
   }
   f.test_first = f.sdd !== false && spec.rules.test_first === true;
@@ -350,11 +366,11 @@ function unpostpone(id) {
   console.log(`Feature ${id} reactivada → ${f.status}.`);
 }
 
-const USAGE = 'Uso: node .harness/spec.mjs <interview|critique|answer|force-ready|approve|start|tests-ready|restore-tests|done|unshelve|unpostpone> <id>  |  done <id> [--sin-revision]  |  shelve <id> "motivo"  |  postpone <id> "disparador"';
+const USAGE = 'Uso: node .harness/spec.mjs <interview|critique|answer|force-ready|approve|start|tests-ready|restore-tests|done|unshelve|unpostpone> <id>  |  critique <id> [--sellar]  |  done <id> [--sin-revision]  |  shelve <id> "motivo"  |  postpone <id> "disparador"';
 const isMain = process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, "/").split("/").pop());
 if (isMain) {
   const [cmd, id, ...rest] = process.argv.slice(2);
-  const cmds = { interview, critique, answer, "force-ready": forceReady, approve, start, "tests-ready": testsReadyCmd, "restore-tests": restoreTests,
+  const cmds = { interview, critique: (x) => critique(x, rest), answer, "force-ready": forceReady, approve, start, "tests-ready": testsReadyCmd, "restore-tests": restoreTests,
     done: (x) => done(x, rest), shelve: (x) => shelve(x, rest.join(" ")), unshelve, postpone: (x) => postpone(x, rest.join(" ")), unpostpone };
   if (!cmds[cmd] || !id) { console.log(USAGE); process.exit(1); }
   try { cmds[cmd](id); } catch (e) { console.error(`❌ ${e.message}`); process.exit(1); }

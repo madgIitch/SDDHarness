@@ -51,7 +51,8 @@ interview → critique → (crítico con contexto limpio, dev decide los ❓) �
 | Comando | Qué hace |
 |--|--|
 | `node .harness/spec.mjs interview <id>` | Plantilla de entrevista (8 dimensiones + revisión adversarial) |
-| `node .harness/spec.mjs critique <id>` | Plantilla de crítica ligada al acceptance actual (archiva la ronda anterior si cambió) |
+| `node .harness/spec.mjs critique <id>` | Plantilla de crítica ligada al acceptance actual (ronda 1 busca, ronda 2 verifica; máximo 2) |
+| `node .harness/spec.mjs critique <id> --sellar` | (dev) Da la crítica por buena para el acceptance actual sin otra ronda |
 | `node .harness/spec.mjs answer <id>` | Valida cobertura y crítica vigente (sin ❓, cada punto con su `[Rn]`) → `spec_ready` |
 | `node .harness/spec.mjs approve <id>` | (dev) Muestra las suposiciones que apruebas y escribe `spec/<id>-<name>/` |
 | `node .harness/spec.mjs start <id>` | Empieza: comprueba dependencias y una-a-la-vez → `testing` |
@@ -65,6 +66,7 @@ interview → critique → (crítico con contexto limpio, dev decide los ❓) �
 ### Por qué así
 
 - **Roles con contexto limpio** (`.harness/roles/`): el crítico del spec, el autor de tests y el revisor del diff no ven el trabajo de quien les precede, así no comparten sus puntos ciegos. En Claude Code se instalan como subagentes (`.claude/agents/sdd-*.md`); en otros agentes, como una sesión nueva con el prompt del rol.
+- **Crítica que converge:** el crítico solo marca como ❓ lo que únicamente puede decidir el dev (máximo 5 por ronda); los detalles van como `⚠️ menor` con su propuesta. Aceptar una propuesta como ⚠️ no cambia el acceptance. Si se reescribe, la ronda 2 solo verifica. No hay ronda 3: el dev sella con `critique <id> --sellar`.
 - **Crítica que caduca:** la crítica adversarial va en su propio fichero con el hash del acceptance revisado. Si el acceptance cambia, `answer` y `approve` la rechazan hasta repetirla. Ningún comando puede probar quién la escribió, pero hacerla en la misma pasada que la entrevista deja de ser el camino fácil.
 - **Test-first, no TDD estricto:** tests de aceptación escritos antes y sin ver la implementación, comprobados en rojo y congelados por hash. Así el agente que implementa no puede ajustar los tests a su código.
 - **Hook guard** (Claude Code): bloquea en el momento las ediciones fuera de fase o de scope, y las de `spec.json` y gates. `rules.guard` en `spec.json`: `block` | `warn` | `off`.
