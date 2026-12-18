@@ -10,6 +10,7 @@ Desde la raíz del repo (necesita `git` y `node` ≥ 18):
 npx -y github:madgIitch/SDDHarness init      # repo nuevo
 npx -y github:madgIitch/SDDHarness upgrade   # repo existente, también con la versión bash antigua
 npx -y github:madgIitch/SDDHarness doctor    # diagnóstico, no cambia nada
+npx -y github:madgIitch/SDDHarness sounds    # opcional: sonido al terminar y al pedir permiso
 ```
 
 `init` y `upgrade` son idempotentes y no destructivos: reescriben el código del harness (`.harness/*.mjs`, hook, roles) y `HARNESS.md`, y **nunca** pisan `docs/`, `spec/`, `progress/`, `spec.json` ni tus gates (solo arreglan lo que la versión antigua generaba mal).
@@ -41,7 +42,7 @@ Repasa lo que imprime en «A revisar» y corre `doctor`.
 ## El flujo
 
 ```text
-interview → (entrevista + revisión adversarial) → answer → approve (dev)
+interview → critique → (crítico con contexto limpio, dev decide los ❓) → answer → approve (dev)
   → start → [testing] tests de aceptación en rojo → tests-ready (congela)
   → [in_progress] implementar → --verify (gates + commit)
   → [review_pending] revisión del diff + smoke test → done
@@ -50,8 +51,9 @@ interview → (entrevista + revisión adversarial) → answer → approve (dev)
 | Comando | Qué hace |
 |--|--|
 | `node .harness/spec.mjs interview <id>` | Plantilla de entrevista (8 dimensiones + revisión adversarial) |
-| `node .harness/spec.mjs answer <id>` | Valida cobertura y revisión adversarial → `spec_ready` |
-| `node .harness/spec.mjs approve <id>` | (dev) Aprueba y escribe `spec/<id>-<name>/` |
+| `node .harness/spec.mjs critique <id>` | Plantilla de crítica ligada al acceptance actual (archiva la ronda anterior si cambió) |
+| `node .harness/spec.mjs answer <id>` | Valida cobertura y crítica vigente (sin ❓, cada punto con su `[Rn]`) → `spec_ready` |
+| `node .harness/spec.mjs approve <id>` | (dev) Muestra las suposiciones que apruebas y escribe `spec/<id>-<name>/` |
 | `node .harness/spec.mjs start <id>` | Empieza: comprueba dependencias y una-a-la-vez → `testing` |
 | `node .harness/spec.mjs tests-ready <id>` | Solo tests, un test por criterio (`[<id>/R<n>]`), en rojo → congela → `in_progress` |
 | `node .harness/orchestrator.mjs --verify <id>` | Gates (incluye `frozen-tests` y `diff-scope`) → commit → `review_pending` |
@@ -62,7 +64,8 @@ interview → (entrevista + revisión adversarial) → answer → approve (dev)
 
 ### Por qué así
 
-- **Roles con contexto limpio** (`.harness/roles/`): el crítico del spec, el autor de tests y el revisor del diff no ven el trabajo de quien les precede, así no comparten sus puntos ciegos. En Claude Code se lanzan como subagentes; en otros agentes, como una sesión nueva con el prompt del rol.
+- **Roles con contexto limpio** (`.harness/roles/`): el crítico del spec, el autor de tests y el revisor del diff no ven el trabajo de quien les precede, así no comparten sus puntos ciegos. En Claude Code se instalan como subagentes (`.claude/agents/sdd-*.md`); en otros agentes, como una sesión nueva con el prompt del rol.
+- **Crítica que caduca:** la crítica adversarial va en su propio fichero con el hash del acceptance revisado. Si el acceptance cambia, `answer` y `approve` la rechazan hasta repetirla. Ningún comando puede probar quién la escribió, pero hacerla en la misma pasada que la entrevista deja de ser el camino fácil.
 - **Test-first, no TDD estricto:** tests de aceptación escritos antes y sin ver la implementación, comprobados en rojo y congelados por hash. Así el agente que implementa no puede ajustar los tests a su código.
 - **Hook guard** (Claude Code): bloquea en el momento las ediciones fuera de fase o de scope, y las de `spec.json` y gates. `rules.guard` en `spec.json`: `block` | `warn` | `off`.
 - **Mutation testing** (opcional): añade un gate no bloqueante, p. ej. `{ "name": "mutation", "cmd": "npx stryker run", "blocking": false }`, para medir si los tests detectan bugs de verdad.
@@ -80,6 +83,15 @@ interview → (entrevista + revisión adversarial) → answer → approve (dev)
 | `trunk` | `main` | Rama de trabajo |
 
 Por feature: `dependencies`, `scope`, `test_support` (fixtures que se pueden escribir en la fase de tests).
+
+## Sonidos (opcional)
+
+`npx -y github:madgIitch/SDDHarness sounds` añade a tu `~/.claude/settings.json` (de usuario, sirve para todos los proyectos) un hook **Stop** que suena al terminar una tarea y otro **Notification** que suena cuando Claude necesita tu permiso o tu respuesta.
+
+- Funciona en Linux (PipeWire/PulseAudio, NixOS incluido), Windows y macOS.
+- Sustituye los hooks de sonido que ya tuvieras, para que no suene dos veces, y deja copia en `settings.json.bak`.
+- Otro sonido: variables `SDDHARNESS_SOUND_DONE` / `SDDHARNESS_SOUND_ATTENTION` con la ruta del archivo.
+- `sounds off` lo quita. Abre `/hooks` o reinicia Claude Code para que cargue los cambios.
 
 ## Desarrollo
 

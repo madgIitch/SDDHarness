@@ -47,20 +47,27 @@ export const FEATURE = {
   scope: ["src/sum.mjs"], acceptance: ["sum(a, b) devuelve a + b", "sum lanza TypeError si algún argumento no es número"],
 };
 
-// Rellena todas las dimensiones y la revisión adversarial de la entrevista de `f`.
-export function fillInterview(dir, f, { adversarial = "- ✅ sin ambigüedades bloqueantes: criterios cerrados" } = {}) {
+// Rellena todas las dimensiones de la entrevista de `f`.
+export function fillInterview(dir, f) {
   const p = `.harness/interviews/${f.id}-${f.name}.md`;
-  let md = read(dir, p);
   let i = 0;
-  md = md.replace(/\*\*R:\*\* *\n/g, () => `**R:** respuesta ${++i}\n`);
-  md = md.replace(/^- ❓ pendiente: repaso adversarial[^\n]*$/m, adversarial);
-  write(dir, p, md);
+  write(dir, p, read(dir, p).replace(/\*\*R:\*\* *\n/g, () => `**R:** respuesta ${++i}\n`));
+}
+
+// Crítica: prepara la plantilla (spec.mjs critique) y escribe los puntos como lo haría el crítico.
+export const CRITIQUE_OK = ["⚠️ [R2] suposición: NaN cuenta como número", "✅ [R1] resuelta: enteros y decimales"];
+export function fillCritique(dir, f, items = CRITIQUE_OK) {
+  const r = spec(dir, "critique", f.id);
+  if (r.status !== 0) throw new Error(r.out);
+  const p = `.harness/interviews/${f.id}-${f.name}.critique.md`;
+  write(dir, p, read(dir, p).replace(/^- ❓ pendiente: crítica sin hacer$/m, items.map((x) => `- ${x}`).join("\n")));
 }
 
 // De pending a aprobada.
 export function approveFeature(dir, f) {
-  for (const args of [["interview", f.id]]) { const r = spec(dir, ...args); if (r.status !== 0) throw new Error(r.out); }
+  const r0 = spec(dir, "interview", f.id); if (r0.status !== 0) throw new Error(r0.out);
   fillInterview(dir, f);
+  fillCritique(dir, f);
   for (const args of [["answer", f.id], ["approve", f.id]]) { const r = spec(dir, ...args); if (r.status !== 0) throw new Error(r.out); }
 }
 

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { makeRepo, addFeatures, approveFeature, fillInterview, spec, orch, git, write, read, readJson, exists, FEATURE, SUM_TESTS, SUM_IMPL, node, BIN } from "./helpers.mjs";
+import { makeRepo, addFeatures, approveFeature, fillInterview, fillCritique, spec, orch, git, write, read, readJson, exists, FEATURE, SUM_TESTS, SUM_IMPL, node, BIN } from "./helpers.mjs";
 
 test("init crea harness, memoria, gitignore, hook y HARNESS.md gestionado; doctor en verde", () => {
   const dir = makeRepo();
@@ -39,20 +39,69 @@ test("answer conserva las respuestas aunque falten dimensiones (antes las borrab
   assert.match(read(dir, p), /RESPUESTA_DATA/);
 });
 
-test("answer exige la revisión adversarial cerrada", () => {
+test("answer exige una crítica adversarial vigente, sin ❓ y ligada a criterios; approve la enseña", () => {
   const dir = makeRepo();
   addFeatures(dir, [FEATURE]);
   spec(dir, "interview", "1");
-  fillInterview(dir, FEATURE, { adversarial: "- ❓ ¿qué pasa con NaN?" });
+  fillInterview(dir, FEATURE);
   let r = spec(dir, "answer", "1");
-  assert.match(r.out, /revisión adversarial/);
-  assert.equal(readJson(dir, "spec.json").features[0].status, "pending");
-  write(dir, ".harness/interviews/1-sum.md", read(dir, ".harness/interviews/1-sum.md").replace("- ❓ ¿qué pasa con NaN?", "- ⚠️ suposición: NaN cuenta como número"));
+  assert.match(r.out, /Falta la crítica adversarial/);
+  assert.match(r.out, /No la escribas tú/);
+
+  fillCritique(dir, FEATURE, ["❓ [R2] ¿qué pasa con NaN?"]);
+  assert.match(spec(dir, "answer", "1").out, /Pendiente: ❓ \[R2\]/);
+  fillCritique(dir, FEATURE, ["⚠️ suposición sin criterio"]); // la plantilla ya existe: se reescribe a mano
+  const p = ".harness/interviews/1-sum.critique.md";
+  write(dir, p, read(dir, p).replace(/^- ❓ \[R2\][^\n]*/m, "- ⚠️ suposición sin criterio"));
+  assert.match(spec(dir, "answer", "1").out, /Formato no válido/);
+  write(dir, p, read(dir, p).replace("- ⚠️ suposición sin criterio", "- ⚠️ [R9] suposición: no existe"));
+  assert.match(spec(dir, "answer", "1").out, /Criterio inexistente \(R9/);
+  write(dir, p, read(dir, p).replace("- ⚠️ [R9] suposición: no existe", "- ✅ sin ambigüedades bloqueantes: ok"));
+  assert.match(spec(dir, "answer", "1").out, /mínimo 20 caracteres/);
+  write(dir, p, read(dir, p).replace("- ✅ sin ambigüedades bloqueantes: ok", "- ⚠️ [R2] suposición: NaN cuenta como número"));
+
   r = spec(dir, "answer", "1");
-  assert.match(r.out, /spec_ready/);
-  spec(dir, "approve", "1");
+  assert.match(r.out, /spec_ready/, r.out);
+  r = spec(dir, "approve", "1");
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /Suposiciones que apruebas:\n\s+⚠️ \[R2\] suposición: NaN cuenta como número/);
   assert.match(read(dir, "spec/1-sum/design.md"), /NaN cuenta como número/);
+  assert.match(read(dir, "spec/1-sum/critique.md"), /acceptance_hash: sha256:/);
   assert.match(read(dir, "docs/DECISIONS.md"), /Suposiciones aceptadas/);
+});
+
+test("si el acceptance cambia después de la crítica, caduca; critique archiva la ronda y pide otra", () => {
+  const dir = makeRepo();
+  addFeatures(dir, [FEATURE]);
+  spec(dir, "interview", "1");
+  fillInterview(dir, FEATURE);
+  fillCritique(dir, FEATURE);
+  const ip = ".harness/interviews/1-sum.md";
+  write(dir, ip, read(dir, ip).replace("sum(a, b) devuelve a + b", "sum(a, b) devuelve a + b redondeado a 2 decimales"));
+  let r = spec(dir, "answer", "1");
+  assert.match(r.out, /otra versión del acceptance/);
+  r = spec(dir, "critique", "1");
+  assert.match(r.out, /ronda anterior queda en .*critique-1\.md/);
+  assert.ok(exists(dir, ".harness/interviews/1-sum.critique-1.md"));
+  assert.match(read(dir, ".harness/interviews/1-sum.critique.md"), /redondeado a 2 decimales/);
+  assert.match(spec(dir, "answer", "1").out, /Pendiente/, "la crítica nueva empieza vacía");
+  fillCritique(dir, FEATURE);
+  assert.match(spec(dir, "answer", "1").out, /spec_ready/);
+  // Editar el acceptance entre answer y approve también lo pilla approve.
+  write(dir, ip, read(dir, ip).replace("redondeado a 2 decimales", "redondeado"));
+  const s = readJson(dir, "spec.json"); s.features[0].acceptance[0] = "cambiado a mano"; write(dir, "spec.json", JSON.stringify(s));
+  r = spec(dir, "approve", "1");
+  assert.notEqual(r.status, 0);
+  assert.match(r.out, /crítica adversarial no es válida/);
+});
+
+test("upgrade instala los subagentes sdd-* de Claude Code a partir de los roles", () => {
+  const dir = makeRepo();
+  for (const r of ["spec-critic", "test-author", "diff-reviewer"]) {
+    const md = read(dir, `.claude/agents/sdd-${r}.md`);
+    assert.match(md, new RegExp(`^---\\nname: sdd-${r}\\ndescription: .+\\ntools: .+\\n---`));
+  }
+  assert.match(read(dir, ".claude/agents/sdd-spec-critic.md"), /tools: Read, Grep, Glob, Write, Edit\n/);
 });
 
 test("las dependencias se respetan en start y en la cola", () => {
