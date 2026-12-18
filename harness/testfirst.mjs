@@ -63,10 +63,11 @@ export function testsReady(spec, f, cfg = readGatesConfig()) {
   return { ok: true, problems: [], files, red: { cmd: red.cmd, scoped: red.scoped, digest: failureDigest(red.out, { maxLines: 15, tailChars: 600 }) } };
 }
 
+// Copia local de los tests congelados en un JSON: si fueran archivos .test.* los recogería el runner de tests.
+const snapshotPath = (f) => `${FROZEN_DIR}/${String(f.id).replace(/[^\w.-]+/g, "_")}.json`;
 function snapshot(f, files) {
-  const dir = `${FROZEN_DIR}/${f.id}`;
-  rmSync(dir, { recursive: true, force: true });
-  for (const p of files) { mkdirSync(dirname(`${dir}/${p}`), { recursive: true }); writeFileSync(`${dir}/${p}`, readFileSync(p)); }
+  mkdirSync(FROZEN_DIR, { recursive: true });
+  writeFileSync(snapshotPath(f), JSON.stringify(Object.fromEntries(files.map((p) => [p, readFileSync(p).toString("base64")]))));
 }
 
 // Tests congelados que ya no coinciden con su hash (modificados o borrados).
@@ -76,15 +77,17 @@ export function frozenViolations(f) {
 
 // Restaura los tests congelados desde la copia local (útil tras un reset o si el agente los tocó).
 export function restoreFrozen(f) {
-  const restored = [];
-  for (const p of Object.keys(f.frozen_tests ?? {})) {
-    const src = `${FROZEN_DIR}/${f.id}/${p}`;
-    if (!existsSync(src)) throw new Error(`No hay copia congelada de ${p} en esta máquina (${src}). Recupérala de git o repite la fase de tests.`);
-    mkdirSync(dirname(p) || ".", { recursive: true });
-    writeFileSync(p, readFileSync(src));
-    restored.push(p);
+  const files = Object.keys(f.frozen_tests ?? {});
+  if (!files.length) return [];
+  const sp = snapshotPath(f);
+  if (!existsSync(sp)) throw new Error(`No hay copia congelada en esta máquina (${sp}). Recupera los tests de git o repite la fase de tests.`);
+  const snap = JSON.parse(readFileSync(sp, "utf8"));
+  for (const p of files) {
+    if (!(p in snap)) throw new Error(`La copia congelada no incluye ${p}.`);
+    if (dirname(p) !== ".") mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, Buffer.from(snap[p], "base64"));
   }
-  return restored;
+  return files;
 }
 
-export function clearFrozen(f) { rmSync(`${FROZEN_DIR}/${f.id}`, { recursive: true, force: true }); }
+export function clearFrozen(f) { rmSync(snapshotPath(f), { force: true }); }

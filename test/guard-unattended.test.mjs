@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { writeFileSync } from "node:fs";
 import { makeRepo, addFeatures, approveFeature, spec, orch, sh, git, write, readJson, FEATURE, SUM_TESTS, SUM_IMPL } from "./helpers.mjs";
 
 function guard(dir, file) {
@@ -49,7 +50,7 @@ test("modo desatendido: fase de tests y de implementación con agentes separados
   approveFeature(dir, { ...FEATURE, id: "2", name: "otra" });
   // Agente falso: según el rol del prompt escribe los tests o la implementación.
   const agent = join(dir, "..", `agent-${Date.now()}.mjs`);
-  write("/", agent, `import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+  writeFileSync(agent, `import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 const prompt = readFileSync(0, "utf8");
 if (prompt.includes("Escribe SOLO tests")) { mkdirSync("test", { recursive: true }); writeFileSync("test/sum.test.mjs", ${JSON.stringify(SUM_TESTS)}); }
 else { mkdirSync("src", { recursive: true }); writeFileSync("src/sum.mjs", ${JSON.stringify(SUM_IMPL)}); }

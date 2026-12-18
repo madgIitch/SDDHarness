@@ -98,6 +98,7 @@ test("flujo test-first completo: rojo, congelado, verify, revisión del diff y d
   const f = readJson(dir, "spec.json").features[0];
   assert.equal(f.status, "in_progress");
   assert.deepEqual(Object.keys(f.frozen_tests), ["test/sum.test.mjs"]);
+  assert.ok(exists(dir, ".harness/frozen/1.json"), "copia congelada en JSON, invisible para el runner de tests");
 
   // El implementador "ajusta" el test: lo pilla el gate frozen-tests.
   write(dir, "src/sum.mjs", SUM_IMPL);
