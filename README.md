@@ -1,0 +1,88 @@
+# SDDHarness
+
+Harness de **Spec-Driven Development** para agentes de código (Claude Code, Codex o cualquier CLI). No lanza ningún LLM: el agente de tu sesión entrevista, escribe tests e implementa; el harness guarda el estado, ejecuta gates deterministas y deja memoria versionada en `docs/`, `spec/` y `progress/`.
+
+## Instalar o actualizar
+
+Desde la raíz del repo (necesita `git` y `node` ≥ 18):
+
+```bash
+npx -y github:madgIitch/SDDHarness init      # repo nuevo
+npx -y github:madgIitch/SDDHarness upgrade   # repo existente, también con la versión bash antigua
+npx -y github:madgIitch/SDDHarness doctor    # diagnóstico, no cambia nada
+```
+
+`init` y `upgrade` son idempotentes y no destructivos: reescriben el código del harness (`.harness/*.mjs`, hook, roles) y `HARNESS.md`, y **nunca** pisan `docs/`, `spec/`, `progress/`, `spec.json` ni tus gates (solo arreglan lo que la versión antigua generaba mal).
+
+Para fijar una versión: `npx -y github:madgIitch/SDDHarness#v2.0.0 upgrade`.
+
+## Migrar un repo con la versión bash
+
+```bash
+cd mi-repo
+npx -y github:madgIitch/SDDHarness upgrade
+git diff                 # revisa
+git add -A && git commit -m "chore: sddharness v2"
+```
+
+Qué hace en la migración:
+
+- Copia los scripts nuevos a `.harness/` y escribe `.harness/VERSION`.
+- **Gates:** conserva tus comandos. Quita `--format unix` (ya no existe en ESLint 9) y añade `testFileCmd` si lo puede detectar.
+- **spec.json:** añade las reglas nuevas y los estados `testing`/`in_progress`. Las features ya aprobadas siguen el flujo antiguo (sin fase de tests); las que apruebes a partir de ahora serán test-first.
+- **HARNESS.md:** el antiguo pasa a `docs/HARNESS.legacy.md` y su sección `## Ramas` se copia a `docs/CONVENTIONS.md`. El nuevo lo gestiona el harness; tus reglas propias van en `docs/CONVENTIONS.md`.
+- `init.sh` del repo pasa a ser un shim que llama a `npx` (así `bash init.sh` sigue funcionando).
+- `CLAUDE.md`/`AGENTS.md`: el puntero de instalación pasa a `npx`.
+- `.gitignore`: `.harness/logs/` y `.harness/frozen/`; si había logs versionados, los saca del índice (los archivos se quedan).
+- Instala el hook de Claude Code en `.claude/settings.json` (fusiona con lo que haya).
+
+Repasa lo que imprime en «A revisar» y corre `doctor`.
+
+## El flujo
+
+```text
+interview → (entrevista + revisión adversarial) → answer → approve (dev)
+  → start → [testing] tests de aceptación en rojo → tests-ready (congela)
+  → [in_progress] implementar → --verify (gates + commit)
+  → [review_pending] revisión del diff + smoke test → done
+```
+
+| Comando | Qué hace |
+|--|--|
+| `node .harness/spec.mjs interview <id>` | Plantilla de entrevista (8 dimensiones + revisión adversarial) |
+| `node .harness/spec.mjs answer <id>` | Valida cobertura y revisión adversarial → `spec_ready` |
+| `node .harness/spec.mjs approve <id>` | (dev) Aprueba y escribe `spec/<id>-<name>/` |
+| `node .harness/spec.mjs start <id>` | Empieza: comprueba dependencias y una-a-la-vez → `testing` |
+| `node .harness/spec.mjs tests-ready <id>` | Solo tests, un test por criterio (`[<id>/R<n>]`), en rojo → congela → `in_progress` |
+| `node .harness/orchestrator.mjs --verify <id>` | Gates (incluye `frozen-tests` y `diff-scope`) → commit → `review_pending` |
+| `node .harness/spec.mjs done <id>` | Exige `progress/diffreview_<name>.md` con `Veredicto: APROBADO` |
+| `node .harness/spec.mjs restore-tests <id>` | Restaura los tests congelados |
+| `node .harness/orchestrator.mjs --dry-run` | Cola, en curso, dependencias, caducadas, apartadas, pospuestas |
+| `shelve`/`unshelve`, `postpone`/`unpostpone` | Apartar o posponer (con motivo o disparador) |
+
+### Por qué así
+
+- **Roles con contexto limpio** (`.harness/roles/`): el crítico del spec, el autor de tests y el revisor del diff no ven el trabajo de quien les precede, así no comparten sus puntos ciegos. En Claude Code se lanzan como subagentes; en otros agentes, como una sesión nueva con el prompt del rol.
+- **Test-first, no TDD estricto:** tests de aceptación escritos antes y sin ver la implementación, comprobados en rojo y congelados por hash. Así el agente que implementa no puede ajustar los tests a su código.
+- **Hook guard** (Claude Code): bloquea en el momento las ediciones fuera de fase o de scope, y las de `spec.json` y gates. `rules.guard` en `spec.json`: `block` | `warn` | `off`.
+- **Mutation testing** (opcional): añade un gate no bloqueante, p. ej. `{ "name": "mutation", "cmd": "npx stryker run", "blocking": false }`, para medir si los tests detectan bugs de verdad.
+
+### Configuración (`spec.json` → `rules`)
+
+| Regla | Por defecto | |
+|--|--|--|
+| `test_first` | `true` | Fase de tests de aceptación antes de implementar |
+| `adversarial_review` | `true` | `answer` exige la revisión adversarial cerrada |
+| `diff_review` | `true` | `done` exige la revisión del diff |
+| `one_feature_at_a_time` | `true` | Una feature en `testing`/`in_progress`/`review_pending` |
+| `test_patterns` | `**/*.test.*`, `tests/**`… | Qué cuenta como test |
+| `guard` | `block` | Modo del hook |
+| `trunk` | `main` | Rama de trabajo |
+
+Por feature: `dependencies`, `scope`, `test_support` (fixtures que se pueden escribir en la fase de tests).
+
+## Desarrollo
+
+```bash
+npm test   # node --test: flujo completo, hook, modo desatendido y migración desde la versión bash
+```
