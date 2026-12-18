@@ -12,6 +12,7 @@ Este repo usa un flujo SDD (Spec-Driven Development) controlado por `.harness/`.
 - Respetar el `scope` aprobado. Siempre se permiten `docs/`, `spec/`, `progress/` y las entrevistas.
 - **Nunca editar a mano** `spec.json`, `.harness/gates.config.json` ni los scripts de `.harness/`: los cambios de estado van por `node .harness/spec.mjs …`.
 - Mantener `docs/ARCHITECTURE.md`, `docs/CONVENTIONS.md` y `docs/DECISIONS.md` como memoria durable.
+- Si un comando del harness dice «Estado guardado, pero NO se pudo commitear» (sale con código 3), **no lo repitas**: el cambio de estado ya está hecho. Ejecuta el commit que imprime. Antes de hacerlo, el harness ya reintentó unos segundos por si había otro git en marcha.
 - En Claude Code, el hook `.harness/hooks/guard.mjs` hace cumplir estas reglas mientras trabajas. Si te bloquea, no lo rodees: díselo al dev.
 
 ## Roles (contexto limpio)

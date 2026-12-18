@@ -25,8 +25,20 @@ export const DEFAULT_RULES = {
 // Rutas que el harness permite tocar siempre (memoria y estado propio).
 export const ALWAYS = ["docs/", "spec/", "progress/", ".harness/interviews/", "spec.json"];
 
+// Otro git en marcha (el `git status` del prompt del terminal, el editor, un agente en paralelo) crea
+// .git/index.lock un instante. No es un error real: se reintenta con espera creciente (~10 s en total).
+const LOCK_RETRIES = Number(process.env.HARNESS_GIT_LOCK_RETRIES ?? 12);
+const isLockError = (e) => /index\.lock|\.lock'?:? .*(File exists|existe)|Another git process/i.test(String(e?.stderr ?? e?.message ?? ""));
+const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
 export function git(args, opts = {}) {
-  return execFileSync("git", args, { stdio: "pipe", encoding: "utf8", maxBuffer: 64 * 1024 * 1024, ...opts });
+  for (let attempt = 0; ; attempt++) {
+    try { return execFileSync("git", args, { stdio: "pipe", encoding: "utf8", maxBuffer: 64 * 1024 * 1024, ...opts }); }
+    catch (e) {
+      if (!isLockError(e) || attempt >= LOCK_RETRIES) throw e;
+      sleep(Math.min(100 * 2 ** attempt, 2000));
+    }
+  }
 }
 
 // Commit de rutas concretas. Devuelve true si commiteó; avisa (no se traga) si falla por otro motivo.
@@ -39,7 +51,12 @@ export function commit(paths, message) {
     git(["commit", "-q", "-m", message, "--", ...list]);
     return true;
   } catch (e) {
-    console.warn(`⚠️  No se pudo commitear (${message}): ${String(e.stderr || e.message).trim().split("\n")[0]}`);
+    const why = String(e.stderr || e.message).trim().split("\n")[0];
+    // El estado ya está guardado en disco: decir exactamente cómo completar el commit, sin dejarlo a la intuición.
+    console.warn(`⚠️  Estado guardado, pero NO se pudo commitear (${message}): ${why}`);
+    if (isLockError(e)) console.warn("   Sigue habiendo otro git en marcha. Si no hay ninguno, borra .git/index.lock (es un resto de un git que se cortó).");
+    console.warn(`   Para completar el commit: git add -- ${list.join(" ")} && git commit -m ${JSON.stringify(message)} -- ${list.join(" ")}`);
+    process.exitCode = 3; // 3 = hecho, pero falta el commit (no repetir el comando)
     return false;
   }
 }
