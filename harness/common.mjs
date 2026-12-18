@@ -14,7 +14,8 @@ export const DEFAULT_RULES = {
   one_feature_at_a_time: true,
   require_approved_spec_to_implement: true,
   test_first: true, // tests de aceptación en rojo y congelados antes de implementar
-  adversarial_review: true, // la entrevista exige "## Revisión adversarial" resuelta
+  adversarial_review: true, // answer/approve exigen una crítica adversarial vigente (critique.mjs)
+  max_critique_rounds: 2, // ronda 1 busca huecos; ronda 2 solo verifica; después decide el dev (critique --sellar)
   diff_review: true, // `done` exige progress/diffreview_<name>.md con veredicto
   test_patterns: ["**/*.test.*", "**/*.spec.*", "**/test_*.py", "**/*_test.py", "**/*_test.go", "test/**", "tests/**", "__tests__/**"],
   guard: "block", // hook de Claude Code: block | warn | off
