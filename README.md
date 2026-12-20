@@ -62,6 +62,7 @@ interview → critique → (crítico con contexto limpio, dev decide los ❓) �
 | `node .harness/spec.mjs restore-tests <id>` | Restaura los tests congelados |
 | `node .harness/spec.mjs test-support <id> <ruta>…` | (dev) Fixtures que se pueden escribir en la fase de tests |
 | `node .harness/spec.mjs test-patterns "<patrón>"…` | (dev) Patrones extra que cuentan como test |
+| `node .harness/spec.mjs scope <id> <ruta\|glob>…` | (dev) Ajusta el scope de una feature aprobada sin reabrir la entrevista (queda en su `design.md`) |
 | `node .harness/spec.mjs max-active <n>` | (dev) Cuántas features pueden estar abiertas a la vez |
 | `node .harness/spec.mjs test-cmd "<glob>" "<cmd {files}>"` | (dev) Con qué se ejecuta cada tipo de test (uno por lenguaje; `"*"` para todos) |
 | `node .harness/orchestrator.mjs --dry-run` | Cola, en curso, dependencias, caducadas, apartadas, pospuestas |

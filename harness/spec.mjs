@@ -1,6 +1,6 @@
 // CLI del ciclo de vida de una feature. Determinista: no lanza ningún LLM.
 import { writeFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { loadSpec, saveSpec, feature, commit, pendingDeps, otherActive, activeFeatures, maxActive, scopesOverlap, git } from "./common.mjs";
+import { loadSpec, saveSpec, feature, commit, pendingDeps, otherActive, activeFeatures, maxActive, scopesOverlap, changedFiles, matchesAny, git } from "./common.mjs";
 import { readInterview, writeInterview, renderInterview, interviewPath, answersHash, ADV_PLACEHOLDER } from "./interview.mjs";
 import { testsReady as checkTestsReady, restoreFrozen, clearFrozen, reqTag } from "./testfirst.mjs";
 import { prepareCritique, validateCritique, critiquePath, acceptanceHash, sealCritique } from "./critique.mjs";
@@ -76,7 +76,12 @@ function writeSpecFolder(f, intv, crit) {
   if (f.acceptance?.length) f.acceptance.forEach((a, i) => tk.push(`- [ ] (T${i + 1}) ${a}  ↔ R${i + 1}`));
   else tk.push(`- [ ] ${f.description ?? f.title}`);
   if (!f.test_first) tk.push("- [ ] Tests que cubran los criterios de aceptación");
-  writeFileSync(`${dir}/tasks.md`, tk.join("\n") + "\n");
+  // Volver a aprobar no borra el trabajo hecho: una tarea con el mismo texto que ya estaba marcada sigue marcada.
+  const done = new Set(existsSync(`${dir}/tasks.md`)
+    ? readFileSync(`${dir}/tasks.md`, "utf8").split("\n").filter((l) => /^\s*[-*] \[x\]/i.test(l)).map((l) => l.replace(/^\s*[-*] \[x\]\s*/i, "").trim())
+    : []);
+  const kept = tk.map((l) => { const m = l.match(/^(\s*[-*]) \[ \]\s*(.*)$/); return m && done.has(m[2].trim()) ? `${m[1]} [x] ${m[2]}` : l; });
+  writeFileSync(`${dir}/tasks.md`, kept.join("\n") + "\n");
   return dir;
 }
 
@@ -266,7 +271,7 @@ export function startFeature(spec, f) {
   // En paralelo, cada fichero tiene que ser de una sola feature: si no, no se sabe a quién commitearlo.
   for (const o of activeFeatures(spec, f)) {
     const clash = scopesOverlap(f, o);
-    if (clash) throw new Error(`El scope de ${f.id} se solapa con el de ${o.id} (${o.status}): ${clash}. En paralelo cada fichero es de una sola feature: espera a cerrar ${o.id} o ajusta el scope.`);
+    if (clash) throw new Error(`El scope de ${f.id} se solapa con el de ${o.id} (${o.status}): ${clash}. En paralelo cada fichero es de una sola feature: espera a cerrar ${o.id} o el dev ajusta uno de los dos scopes con: node .harness/spec.mjs scope <id> <ruta|glob>…`);
   }
   f.status = f.test_first ? "testing" : "in_progress";
   f.started_at = new Date().toISOString();
@@ -326,6 +331,34 @@ function testCmd(glob, cmd) {
   writeFileSync(p, JSON.stringify(cfg, null, 2) + "\n");
   commit([".harness/gates.config.json"], `chore: comando de tests para ${glob}`);
   console.log(glob === "*" ? `testFileCmd = ${cmd}` : `testFileCmds["${glob}"] = ${cmd}`);
+}
+
+// (dev) Ajusta el scope de una feature sin reabrir su entrevista ni su aprobación (p. ej. quitar un comodín de sobra
+// para que otra feature pueda abrirse en paralelo). Queda registrado en spec/<id>-<name>/design.md.
+function setScope(id, entries) {
+  if (!entries.length) throw new Error('Uso: spec.mjs scope <id> <ruta|glob>…   (sustituye el scope entero; p. ej. scope 355 "apps/web/**" "docs/egress.md")');
+  const spec = loadSpec();
+  const f = feature(spec, id);
+  if (f.status === "done") throw new Error(`Feature ${id} está en done: su scope ya no cambia.`);
+  const before = f.scope ?? [];
+  f.scope = [...new Set(entries)];
+  for (const o of activeFeatures(spec, f)) {
+    const clash = scopesOverlap(f, o);
+    if (clash) throw new Error(`El scope nuevo se solaparía con ${o.id} (${o.status}): ${clash}. No se ha cambiado nada.`);
+  }
+  const files = [];
+  if (["testing", "in_progress"].includes(f.status)) {
+    const outside = changedFiles().filter((p) => matchesAny(p, before) && !matchesAny(p, f.scope));
+    if (outside.length) console.log(`⚠️  Cambios sin commitear que quedan fuera del scope nuevo (diff-scope los marcará): ${outside.join(", ")}`);
+  }
+  const design = `${SPECDIR}/${f.id}-${f.name}/design.md`;
+  if (existsSync(design)) {
+    writeFileSync(design, `${readFileSync(design, "utf8").trimEnd()}\n\n## Scope ajustado (${new Date().toISOString().slice(0, 10)}, ${process.env.USER || process.env.USERNAME || "dev"})\n\n- antes: ${before.map((s) => `\`${s}\``).join(", ") || "(vacío)"}\n- ahora: ${f.scope.map((s) => `\`${s}\``).join(", ")}\n`);
+    files.push(design);
+  }
+  saveSpec(spec);
+  commit(["spec.json", ...files], `spec: scope de #${f.id} ${f.name}`);
+  console.log(`Feature ${id}: scope = ${f.scope.join(", ")} (la aprobación se mantiene).`);
 }
 
 // (dev) Cuántas features puede haber abiertas a la vez (testing, in_progress, review_pending).
@@ -420,11 +453,11 @@ function unpostpone(id) {
   console.log(`Feature ${id} reactivada → ${f.status}.`);
 }
 
-const USAGE = 'Uso: node .harness/spec.mjs <interview|critique|answer|force-ready|approve|start|tests-ready|restore-tests|done|unshelve|unpostpone> <id>  |  critique <id> [--sellar]  |  test-support <id> <ruta>…  |  test-patterns <patrón>…  |  test-cmd "<glob>" "<cmd {files}>"  |  max-active <n>  |  done <id> [--sin-revision]  |  shelve <id> "motivo"  |  postpone <id> "disparador"';
+const USAGE = 'Uso: node .harness/spec.mjs <interview|critique|answer|force-ready|approve|start|tests-ready|restore-tests|done|unshelve|unpostpone> <id>  |  critique <id> [--sellar]  |  test-support <id> <ruta>…  |  test-patterns <patrón>…  |  test-cmd "<glob>" "<cmd {files}>"  |  max-active <n>  |  scope <id> <ruta|glob>…  |  done <id> [--sin-revision]  |  shelve <id> "motivo"  |  postpone <id> "disparador"';
 const isMain = process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, "/").split("/").pop());
 if (isMain) {
   const [cmd, id, ...rest] = process.argv.slice(2);
-  const cmds = { interview, critique: (x) => critique(x, rest), "test-support": (x) => testSupport(x, rest), "test-patterns": (x) => testPatterns([x, ...rest]), "test-cmd": (x) => testCmd(x, rest.join(" ")), "max-active": setMaxActive, answer, "force-ready": forceReady, approve, start, "tests-ready": testsReadyCmd, "restore-tests": restoreTests,
+  const cmds = { interview, critique: (x) => critique(x, rest), "test-support": (x) => testSupport(x, rest), "test-patterns": (x) => testPatterns([x, ...rest]), "test-cmd": (x) => testCmd(x, rest.join(" ")), "max-active": setMaxActive, scope: (x) => setScope(x, rest), answer, "force-ready": forceReady, approve, start, "tests-ready": testsReadyCmd, "restore-tests": restoreTests,
     done: (x) => done(x, rest), shelve: (x) => shelve(x, rest.join(" ")), unshelve, postpone: (x) => postpone(x, rest.join(" ")), unpostpone };
   if (!cmds[cmd] || !id) { console.log(USAGE); process.exit(1); }
   try { cmds[cmd](id); } catch (e) { console.error(`❌ ${e.message}`); process.exit(1); }

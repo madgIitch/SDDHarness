@@ -56,3 +56,36 @@ test("varias features en paralelo: cada una ve, verifica y commitea solo lo suyo
   assert.deepEqual([s.features[0].status, s.features[1].status], ["review_pending", "review_pending"]);
   assert.equal(git(dir, "status", "--porcelain").trim(), "");
 });
+
+test("scope: el dev ajusta el scope de una feature abierta para desbloquear otra, sin reabrir la aprobación", () => {
+  const dir = makeRepo();
+  const wide = { ...FEATURE, scope: ["src/sum.mjs", "src/**"] };
+  addFeatures(dir, [wide, MUL]);
+  approveFeature(dir, wide); approveFeature(dir, MUL);
+  spec(dir, "max-active", "2");
+  spec(dir, "start", "1");
+  let r = spec(dir, "start", "2");
+  assert.match(r.out, /se solapa[\s\S]*spec\.mjs scope/);
+  r = spec(dir, "scope", "2", "src/**");
+  assert.match(r.out, /se solaparía con 1/, "un scope que choca no se aplica");
+  r = spec(dir, "scope", "1", "src/sum.mjs");
+  assert.equal(r.status, 0, r.out);
+  const f1 = readJson(dir, "spec.json").features[0];
+  assert.deepEqual(f1.scope, ["src/sum.mjs"]);
+  assert.equal(f1.spec_approved, true);
+  assert.match(read(dir, "spec/1-sum/design.md"), /## Scope ajustado[\s\S]*antes: `src\/sum\.mjs`, `src\/\*\*`/);
+  assert.equal(spec(dir, "start", "2").status, 0);
+});
+
+test("volver a aprobar conserva las casillas marcadas de tasks.md", () => {
+  const dir = makeRepo();
+  addFeatures(dir, [FEATURE]);
+  approveFeature(dir, FEATURE);
+  markTasks(dir, FEATURE);
+  git(dir, "add", "-A"); git(dir, "commit", "-qm", "tareas marcadas");
+  // Reabrir (answer retira la aprobación) y volver a aprobar.
+  assert.match(spec(dir, "answer", "1").out, /se retira la aprobación/);
+  spec(dir, "answer", "1");
+  assert.equal(spec(dir, "approve", "1").status, 0);
+  assert.doesNotMatch(read(dir, "spec/1-sum/tasks.md"), /- \[ \]/);
+});
