@@ -1,6 +1,6 @@
 // Gates deterministas: comandos del repo + diff-scope + tests congelados.
 import { execSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync, existsSync, readFileSync } from "node:fs";
 import { ALWAYS, MANAGED, changedFiles, matchesAny, readGatesConfig } from "./common.mjs";
 import { frozenViolations, acceptanceGate } from "./testfirst.mjs";
 
@@ -67,11 +67,29 @@ export function diffScopeGate(task) {
   return outside.length === 0 ? { ok: true, out: "" } : { ok: false, out: `Archivos fuera de scope: ${outside.join(", ")}` };
 }
 
+// Todas las casillas de spec/<id>-<name>/tasks.md marcadas (incluidas las de la fase de tests).
+export function tasksCompleteGate(task) {
+  const path = `spec/${task.id}-${task.name}/tasks.md`;
+  if (task.sdd === false || !existsSync(path)) return { ok: true, out: "" };
+  const open = readFileSync(path, "utf8").split("\n").filter((l) => /^\s*[-*] \[ \]/.test(l)).map((l) => l.trim());
+  return open.length === 0 ? { ok: true, out: "" }
+    : { ok: false, out: `[gates] Tareas sin marcar en ${path} (marca [x] las hechas; si una ya no aplica, dilo al dev):\n${open.join("\n")}` };
+}
+
 export function frozenGate(task) {
   const bad = frozenViolations(task);
   return bad.length === 0 ? { ok: true, out: "" }
     : { ok: false, out: `Tests congelados modificados o borrados: ${bad.join(", ")}\nLos tests de aceptación no se tocan al implementar. Restaura con: node .harness/spec.mjs restore-tests ${task.id}` };
 }
+
+// Gates integrados: se usan poniendo solo su nombre en gates.config.json (sin cmd). Un gate propio del repo
+// va como "cmd" (p. ej. "node scripts/mi-gate.mjs"), nunca editando este fichero: upgrade lo regenera.
+export const BUILTIN = {
+  "diff-scope": (task) => diffScopeGate(task),
+  "frozen-tests": (task) => frozenGate(task),
+  "acceptance": (task, cfg) => acceptanceGate(task, cfg),
+  "tasks-complete": (task) => tasksCompleteGate(task),
+};
 
 export async function runGates(task, cfg = readGatesConfig()) {
   const failures = [];
@@ -82,8 +100,9 @@ export async function runGates(task, cfg = readGatesConfig()) {
   }
   if (task.frozen_tests && !gates.some((g) => g.name === "frozen-tests")) gates.unshift({ name: "frozen-tests", blocking: true });
   for (const gate of gates) {
-    let res = gate.name === "diff-scope" ? diffScopeGate(task) : gate.name === "frozen-tests" ? frozenGate(task)
-      : gate.name === "acceptance" ? acceptanceGate(task, cfg) : run(gate.cmd);
+    const builtin = BUILTIN[gate.name];
+    let res = gate.cmd ? run(gate.cmd) : builtin ? builtin(task, cfg)
+      : { ok: false, out: `[gates] El gate "${gate.name}" no tiene "cmd" y no es un gate integrado (${Object.keys(BUILTIN).join(", ")}). Ponle un comando o quítalo de .harness/gates.config.json (lo hace el dev).` };
     if (res.ok && gate.maxWarnings != null && gate.warningPattern) {
       const n = (res.out.match(new RegExp(gate.warningPattern, "gm")) ?? []).length;
       if (n > gate.maxWarnings) res = { ok: false, out: `${n} warnings (máx ${gate.maxWarnings})\n${res.out}` };
