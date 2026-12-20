@@ -11,7 +11,8 @@ export const STATUSES = ["pending", "spec_ready", "testing", "in_progress", "rev
 export const ACTIVE = ["testing", "in_progress", "review_pending"];
 
 export const DEFAULT_RULES = {
-  one_feature_at_a_time: true,
+  one_feature_at_a_time: true, // compatibilidad: usa max_active_features
+  max_active_features: 1, // features abiertas a la vez (testing, in_progress, review_pending); `spec.mjs max-active <n>`
   require_approved_spec_to_implement: true,
   test_first: true, // tests de aceptación en rojo y congelados antes de implementar
   adversarial_review: true, // answer/approve exigen una crítica adversarial vigente (critique.mjs)
@@ -90,10 +91,31 @@ export function pendingDeps(spec, f) {
   });
 }
 
-// Otra feature abierta (una a la vez). Devuelve la feature o null.
+// Límite de features abiertas a la vez. `one_feature_at_a_time: false` sin límite explícito = sin límite (compatibilidad).
+export function maxActive(spec) {
+  const n = spec.rules.max_active_features;
+  if (spec.rules.one_feature_at_a_time === false && (n == null || n === 1)) return Infinity;
+  return Number.isInteger(n) && n > 0 ? n : 1;
+}
+export const activeFeatures = (spec, except = null) => spec.features.filter((x) => x !== except && ACTIVE.includes(x.status));
+// Feature abierta que impide empezar `f` porque se alcanzó el límite, o null.
 export function otherActive(spec, f) {
-  if (!spec.rules.one_feature_at_a_time) return null;
-  return spec.features.find((x) => x !== f && ACTIVE.includes(x.status)) ?? null;
+  const others = activeFeatures(spec, f);
+  return others.length >= maxActive(spec) ? others[0] : null;
+}
+
+// Lo que "reclama" una feature en el árbol: su scope, sus tests congelados y su carpeta de spec.
+export const claims = (f) => [...(f.scope ?? []), ...Object.keys(f.frozen_tests ?? {}), `spec/${f.id}-${f.name}/`];
+// ¿Es de otra feature abierta? Con varias en paralelo, sus ficheros sin commitear no son de esta.
+export const claimedByOthers = (spec, f, path) => activeFeatures(spec, f).some((o) => matchesAny(path, claims(o)));
+// Dos scopes se solapan si alguna entrada de uno encaja con alguna del otro (o son la misma).
+export function scopesOverlap(a, b) {
+  for (const pa of a.scope ?? []) for (const pb of b.scope ?? []) {
+    if (pa === pb || matchesPattern(pa, pb) || matchesPattern(pb, pa)) return `${pa} ↔ ${pb}`;
+    const da = pa.replace(/\*.*$/, ""), db = pb.replace(/\*.*$/, ""); // prefijos fijos de los globs
+    if (da && db && (da.startsWith(db) || db.startsWith(da)) && (da.endsWith("/") || db.endsWith("/"))) return `${pa} ↔ ${pb}`;
+  }
+  return null;
 }
 
 export const sha256 = (buf) => "sha256:" + createHash("sha256").update(buf).digest("hex");

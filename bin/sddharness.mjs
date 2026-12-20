@@ -60,7 +60,9 @@ function doctor() {
       for (const d of f.dependencies ?? []) if (!ids.has(String(d))) issues.push(`feature ${f.id}: depende de ${d}, que no existe`);
     }
     const active = spec.features.filter((f) => ACTIVE.includes(f.status));
-    if (active.length > 1) issues.push(`Hay ${active.length} features abiertas a la vez: ${active.map((f) => `${f.id} (${f.status})`).join(", ")}`);
+    const n = spec.rules?.max_active_features, max = spec.rules?.one_feature_at_a_time === false && (n == null || n === 1) ? Infinity : (Number.isInteger(n) && n > 0 ? n : 1);
+    if (active.length > max) issues.push(`Hay ${active.length} features abiertas y el límite es ${max}: ${active.map((f) => `${f.id} (${f.status})`).join(", ")} (spec.mjs max-active <n>)`);
+    else ok.push(`features abiertas: ${active.length}/${max === Infinity ? "∞" : max}`);
     if (existsSync(at(".harness/interviews"))) {
       for (const name of readdirSync(at(".harness/interviews"))) {
         const f = spec.features.find((x) => name.startsWith(`${x.id}-`));

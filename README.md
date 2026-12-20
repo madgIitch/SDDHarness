@@ -62,6 +62,7 @@ interview → critique → (crítico con contexto limpio, dev decide los ❓) �
 | `node .harness/spec.mjs restore-tests <id>` | Restaura los tests congelados |
 | `node .harness/spec.mjs test-support <id> <ruta>…` | (dev) Fixtures que se pueden escribir en la fase de tests |
 | `node .harness/spec.mjs test-patterns "<patrón>"…` | (dev) Patrones extra que cuentan como test |
+| `node .harness/spec.mjs max-active <n>` | (dev) Cuántas features pueden estar abiertas a la vez |
 | `node .harness/spec.mjs test-cmd "<glob>" "<cmd {files}>"` | (dev) Con qué se ejecuta cada tipo de test (uno por lenguaje; `"*"` para todos) |
 | `node .harness/orchestrator.mjs --dry-run` | Cola, en curso, dependencias, caducadas, apartadas, pospuestas |
 | `shelve`/`unshelve`, `postpone`/`unpostpone` | Apartar o posponer (con motivo o disparador) |
@@ -83,7 +84,7 @@ interview → critique → (crítico con contexto limpio, dev decide los ❓) �
 | `test_first` | `true` | Fase de tests de aceptación antes de implementar |
 | `adversarial_review` | `true` | `answer` exige la revisión adversarial cerrada |
 | `diff_review` | `true` | `done` exige la revisión del diff |
-| `one_feature_at_a_time` | `true` | Una feature en `testing`/`in_progress`/`review_pending` |
+| `max_active_features` | `1` | Features abiertas a la vez (`spec.mjs max-active <n>`); en paralelo, scopes sin solapar y commits por feature |
 | `test_patterns` | `**/*.test.*`, `tests/**`… | Qué cuenta como test |
 | `guard` | `block` | Modo del hook |
 | `trunk` | `main` | Rama de trabajo |

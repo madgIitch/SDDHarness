@@ -1,6 +1,6 @@
 // Cierre de features (--verify) y modo desatendido. Gates deterministas, commit y memoria en progress/.
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
-import { loadSpec, saveSpec, git, commit, pendingDeps, otherActive, readGatesConfig } from "./common.mjs";
+import { loadSpec, saveSpec, git, commit, pendingDeps, otherActive, readGatesConfig, changedFiles, claimedByOthers, activeFeatures, maxActive } from "./common.mjs";
 import { loadState, saveState } from "./state.mjs";
 import { runGates } from "./gates.mjs";
 import { buildInitialPrompt, buildRetryPrompt, buildTestPrompt, buildTestRetryPrompt } from "./prompt.mjs";
@@ -74,13 +74,16 @@ function writeProgress(task, state, branch, agent) {
 
 function record(state, id, entry) { state.tasks[id] ??= { attempts: [] }; state.tasks[id].attempts.push(entry); }
 
-function commitFeature(task) {
-  git(["add", "-A"]);
-  if (git(["diff", "--cached", "--name-only"]).trim()) git(["commit", "-q", "-m", `feat(${task.name}): ${task.objective ?? task.title ?? task.name}`]);
+// Commitea solo lo de esta feature: lo que reclama otra feature abierta en paralelo se queda sin commitear.
+function commitFeature(task, spec) {
+  const files = changedFiles().filter((p) => !claimedByOthers(spec, task, p));
+  const left = changedFiles().filter((p) => claimedByOthers(spec, task, p));
+  if (files.length) commit(files, `feat(${task.name}): ${task.objective ?? task.title ?? task.name}`);
+  if (left.length) console.log(`  (sin commitear, de otras features abiertas: ${left.join(", ")})`);
 }
 
-function finishPassed(task, branch) {
-  commitFeature(task);
+function finishPassed(task, branch, spec) {
+  commitFeature(task, spec);
   task.status = task.sdd === false ? "done" : "review_pending";
   if (task.status === "review_pending") {
     console.log(`Feature ${task.id} commiteada en '${branch}' → review_pending.`);
@@ -107,7 +110,7 @@ async function verify(spec, state, branch) {
     process.exit(1);
   }
   saveSpec(spec);
-  finishPassed(task, branch);
+  finishPassed(task, branch, spec);
   saveSpec(spec);
   writeProgress(task, state, branch, "sesión");
 }
@@ -138,7 +141,7 @@ async function unattended(spec, state, branch) {
         runAgent(lastFailure ? buildRetryPrompt(task, lastFailure, attempt) : buildInitialPrompt(task), { write: true });
         const verdict = await runGates(task);
         record(state, task.id, { attempt, verdict, tts: (Date.now() - t0) / 1000 });
-        if (verdict.passed) { saveSpec(spec); finishPassed(task, branch); ok = true; break; }
+        if (verdict.passed) { saveSpec(spec); finishPassed(task, branch, spec); ok = true; break; }
         lastFailure = verdict.failureOutput;
         if (attempt < maxAttempts) { git(["reset", "-q", "--hard", "HEAD"]); git(["clean", "-fdq"]); restoreFrozen(task); }
       }
@@ -147,7 +150,7 @@ async function unattended(spec, state, branch) {
     saveState(state);
     saveSpec(spec);
     writeProgress(task, state, branch, "externo");
-    if (ok && task.status === "review_pending" && spec.rules.one_feature_at_a_time) { console.log("Una feature a la vez: paro aquí hasta que la revises y la cierres."); break; }
+    if (activeFeatures(spec).length >= maxActive(spec)) { console.log(`Límite de features abiertas (${maxActive(spec)}) alcanzado: paro aquí hasta que revises y cierres.`); break; }
   }
 }
 
@@ -155,7 +158,8 @@ function dryRun(spec) {
   const approved = spec.features.filter((f) => f.spec_approved === true && ["pending", "spec_ready"].includes(f.status)).sort(byPriority);
   const ready = approved.filter((f) => !pendingDeps(spec, f).length && !approvalStale(f));
   const active = spec.features.filter((f) => ["testing", "in_progress", "review_pending"].includes(f.status));
-  if (active.length) console.log(`En curso: ${active.map((f) => `${f.id} (${f.status})`).join(", ")}`);
+  const max = maxActive(spec);
+  if (active.length || max > 1) console.log(`En curso (${active.length}/${max === Infinity ? "∞" : max}): ${active.map((f) => `${f.id} (${f.status})`).join(", ") || "ninguna"}`);
   console.log(`Cola (aprobadas y listas): ${ready.length}`);
   ready.forEach((f) => console.log(`  - [${f.priority ?? "-"}] ${f.id} ${f.name}${f.sdd === false ? " (sdd:false)" : ""}`));
   const waitingDeps = approved.filter((f) => pendingDeps(spec, f).length);
