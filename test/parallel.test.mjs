@@ -89,3 +89,41 @@ test("volver a aprobar conserva las casillas marcadas de tasks.md", () => {
   assert.equal(spec(dir, "approve", "1").status, 0);
   assert.doesNotMatch(read(dir, "spec/1-sum/tasks.md"), /- \[ \]/);
 });
+
+test("el commit de una feature no se lleva los tests a medio escribir de otra en fase testing ni su entrevista", () => {
+  const dir = makeRepo();
+  const DIV = { ...FEATURE, id: "3", name: "div", scope: ["src/div.mjs"] };
+  addFeatures(dir, [FEATURE, DIV]);
+  approveFeature(dir, FEATURE); approveFeature(dir, DIV);
+  spec(dir, "max-active", "2");
+  spec(dir, "start", "1");
+  write(dir, "test/sum.test.mjs", SUM_TESTS);
+  assert.equal(spec(dir, "tests-ready", "1").status, 0);
+  // Otra sesión empieza la 3 y está escribiendo sus tests (aún no congelados, fuera de cualquier scope).
+  assert.equal(spec(dir, "start", "3").status, 0);
+  write(dir, "test/div.test.mjs", 'import test from "node:test";\ntest("[3/R1] divide", () => { throw new Error("rojo"); });\n');
+  write(dir, "src/sum.mjs", SUM_IMPL); markTasks(dir, FEATURE);
+  const r = orch(dir, "--verify", "1");
+  assert.notEqual(r.status, 0, "la suite ve el test rojo de la 3: los gates ven el árbol entero");
+  // Con el test de la 3 apartado del runner (p. ej. aún sin escribir del todo), la 1 cierra y no se lo lleva.
+  write(dir, "test/div.test.mjs", 'import test from "node:test";\ntest.skip("[3/R1] divide", () => {});\n');
+  const v = orch(dir, "--verify", "1");
+  assert.equal(v.status, 0, v.out);
+  assert.doesNotMatch(git(dir, "show", "--name-only", "--format=", "HEAD~1"), /div/);
+  assert.match(v.out, /Sin commitear \(no son de 1[^\n]*test\/div\.test\.mjs/);
+});
+
+test("si un commit falla, el índice queda como estaba (nada añadido por el harness)", async () => {
+  const { chmodSync } = await import("node:fs");
+  const dir = makeRepo();
+  addFeatures(dir, [FEATURE]);
+  spec(dir, "interview", "1");
+  const { fillInterview, fillCritique } = await import("./helpers.mjs");
+  fillInterview(dir, FEATURE); fillCritique(dir, FEATURE); spec(dir, "answer", "1");
+  write(dir, "ajeno.txt", "de otra sesión\n"); git(dir, "add", "ajeno.txt"); // ya estaba en el índice
+  write(dir, ".git/hooks/pre-commit", "#!/bin/sh\nexit 1\n"); chmodSync(join(dir, ".git/hooks/pre-commit"), 0o755);
+  const r = spec(dir, "approve", "1");
+  assert.equal(r.status, 3, r.out);
+  assert.match(r.out, /el índice queda como estaba/);
+  assert.deepEqual(git(dir, "diff", "--cached", "--name-only").trim().split("\n"), ["ajeno.txt"], "solo lo que ya estaba");
+});

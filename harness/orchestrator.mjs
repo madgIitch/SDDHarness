@@ -1,6 +1,6 @@
 // Cierre de features (--verify) y modo desatendido. Gates deterministas, commit y memoria en progress/.
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
-import { loadSpec, saveSpec, git, commit, pendingDeps, otherActive, readGatesConfig, changedFiles, claimedByOthers, activeFeatures, maxActive } from "./common.mjs";
+import { loadSpec, saveSpec, git, commit, pendingDeps, otherActive, readGatesConfig, changedFiles, ownFiles, activeFeatures, maxActive } from "./common.mjs";
 import { loadState, saveState } from "./state.mjs";
 import { runGates } from "./gates.mjs";
 import { buildInitialPrompt, buildRetryPrompt, buildTestPrompt, buildTestRetryPrompt } from "./prompt.mjs";
@@ -76,10 +76,11 @@ function record(state, id, entry) { state.tasks[id] ??= { attempts: [] }; state.
 
 // Commitea solo lo de esta feature: lo que reclama otra feature abierta en paralelo se queda sin commitear.
 function commitFeature(task, spec) {
-  const files = changedFiles().filter((p) => !claimedByOthers(spec, task, p));
-  const left = changedFiles().filter((p) => claimedByOthers(spec, task, p));
+  const all = changedFiles();
+  const files = ownFiles(spec, task, all);
+  const left = all.filter((p) => !files.includes(p));
   if (files.length) commit(files, `feat(${task.name}): ${task.objective ?? task.title ?? task.name}`);
-  if (left.length) console.log(`  (sin commitear, de otras features abiertas: ${left.join(", ")})`);
+  if (left.length) console.log(`  Sin commitear (no son de ${task.id}: otras features, otra sesión o cambios tuyos): ${left.join(", ")}`);
 }
 
 function finishPassed(task, branch, spec) {
