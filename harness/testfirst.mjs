@@ -2,7 +2,7 @@
 // El agente que implementa no puede ajustar los tests a su código (reward hacking): si los toca, falla el gate.
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
-import { ALWAYS, MANAGED, changedFiles, changedSince, featureBase, escapeRe, fileHash, matchesAny, readGatesConfig } from "./common.mjs";
+import { ALWAYS, MANAGED, changedFiles, changedSince, featureBase, escapeRe, fileHash, matchesAny, readGatesConfig, activeFeatures, claimedByOthers } from "./common.mjs";
 import { run, saveLog, failureDigest } from "./gates.mjs";
 
 const FROZEN_DIR = ".harness/frozen";
@@ -13,8 +13,11 @@ export function tagRegex(id) { return new RegExp(`(?:\\[|@req\\s+)${escapeRe(id)
 
 // Tests nuevos o cambiados desde que empezó la feature, estén commiteados o no (un commit intermedio,
 // como el de un upgrade, no los esconde).
+// Con varias features en paralelo, un test es de esta si lleva su etiqueta [<id>/Rn] (los de las demás llevan la suya).
 export function featureTestFiles(spec, f) {
-  return changedSince(featureBase(f)).filter((p) => matchesAny(p, spec.rules.test_patterns) && existsSync(p));
+  const files = changedSince(featureBase(f)).filter((p) => matchesAny(p, spec.rules.test_patterns) && existsSync(p) && !claimedByOthers(spec, f, p));
+  if (!activeFeatures(spec, f).length) return files;
+  return files.filter((p) => tagRegex(f.id).test(readFileSync(p, "utf8")));
 }
 
 // Criterios de aceptación (R1..Rn) sin ningún test etiquetado.
@@ -88,7 +91,7 @@ export function acceptanceGate(task, cfg = readGatesConfig()) {
 export function testsReady(spec, f, cfg = readGatesConfig()) {
   const problems = [];
   const files = featureTestFiles(spec, f);
-  const extra = changedFiles().filter((p) => !matchesAny(p, [...spec.rules.test_patterns, ...ALWAYS, ...MANAGED, ...(f.test_support ?? [])]));
+  const extra = changedFiles().filter((p) => !matchesAny(p, [...spec.rules.test_patterns, ...ALWAYS, ...MANAGED, ...(f.test_support ?? [])]) && !claimedByOthers(spec, f, p));
   const looksTest = (p) => /(^|\/)(tests?|__tests__)\/|(^|\/)test_[^/]*$|_test\.[^/]+$|\.(test|spec)\.[^/]+$/.test(p);
   const strayTests = extra.filter(looksTest), other = extra.filter((p) => !looksTest(p));
   if (strayTests.length) problems.push(`Parecen tests pero no encajan con rules.test_patterns: ${strayTests.join(", ")}. El dev puede añadir el patrón: node .harness/spec.mjs test-patterns "<patrón>"`);

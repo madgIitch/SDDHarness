@@ -1,6 +1,6 @@
 // CLI del ciclo de vida de una feature. Determinista: no lanza ningún LLM.
 import { writeFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { loadSpec, saveSpec, feature, commit, pendingDeps, otherActive, git } from "./common.mjs";
+import { loadSpec, saveSpec, feature, commit, pendingDeps, otherActive, activeFeatures, maxActive, scopesOverlap, git } from "./common.mjs";
 import { readInterview, writeInterview, renderInterview, interviewPath, answersHash, ADV_PLACEHOLDER } from "./interview.mjs";
 import { testsReady as checkTestsReady, restoreFrozen, clearFrozen, reqTag } from "./testfirst.mjs";
 import { prepareCritique, validateCritique, critiquePath, acceptanceHash, sealCritique } from "./critique.mjs";
@@ -257,7 +257,17 @@ export function startFeature(spec, f) {
   const deps = pendingDeps(spec, f);
   if (deps.length) throw new Error(`Feature ${f.id} depende de ${deps.join(", ")}, que aún no están en done.`);
   const other = otherActive(spec, f);
-  if (other) throw new Error(`Una feature a la vez: ${other.id} (${other.name}) está en ${other.status}. Ciérrala (done), apártala o revierte antes de empezar ${f.id}.`);
+  if (other) {
+    const max = maxActive(spec), open = activeFeatures(spec, f).map((o) => `${o.id} (${o.status})`).join(", ");
+    throw new Error(max === 1
+      ? `Una feature a la vez: ${other.id} (${other.name}) está en ${other.status}. Ciérrala (done), apártala o revierte antes de empezar ${f.id}. Para trabajar en varias en paralelo, el dev sube el límite: node .harness/spec.mjs max-active <n>`
+      : `Límite de ${max} features abiertas alcanzado: ${open}. Cierra una o el dev sube el límite: node .harness/spec.mjs max-active <n>`);
+  }
+  // En paralelo, cada fichero tiene que ser de una sola feature: si no, no se sabe a quién commitearlo.
+  for (const o of activeFeatures(spec, f)) {
+    const clash = scopesOverlap(f, o);
+    if (clash) throw new Error(`El scope de ${f.id} se solapa con el de ${o.id} (${o.status}): ${clash}. En paralelo cada fichero es de una sola feature: espera a cerrar ${o.id} o ajusta el scope.`);
+  }
   f.status = f.test_first ? "testing" : "in_progress";
   f.started_at = new Date().toISOString();
   try { f.start_commit = git(["rev-parse", "HEAD"]).trim(); } catch { /* repo sin commits */ }
@@ -316,6 +326,18 @@ function testCmd(glob, cmd) {
   writeFileSync(p, JSON.stringify(cfg, null, 2) + "\n");
   commit([".harness/gates.config.json"], `chore: comando de tests para ${glob}`);
   console.log(glob === "*" ? `testFileCmd = ${cmd}` : `testFileCmds["${glob}"] = ${cmd}`);
+}
+
+// (dev) Cuántas features puede haber abiertas a la vez (testing, in_progress, review_pending).
+function setMaxActive(n) {
+  const v = Number(n);
+  if (!Number.isInteger(v) || v < 1) throw new Error("Uso: spec.mjs max-active <n>   (n ≥ 1; 1 = una feature a la vez)");
+  const spec = loadSpec();
+  spec.rules.max_active_features = v;
+  spec.rules.one_feature_at_a_time = v === 1;
+  saveSpec(spec);
+  commit(["spec.json"], `chore: max_active_features = ${v}`);
+  console.log(`Features abiertas a la vez: como mucho ${v}.${v > 1 ? " Cada una con un scope que no se solape con las demás; cada --verify commitea solo lo suyo." : ""}`);
 }
 
 function restoreTests(id) {
@@ -398,11 +420,11 @@ function unpostpone(id) {
   console.log(`Feature ${id} reactivada → ${f.status}.`);
 }
 
-const USAGE = 'Uso: node .harness/spec.mjs <interview|critique|answer|force-ready|approve|start|tests-ready|restore-tests|done|unshelve|unpostpone> <id>  |  critique <id> [--sellar]  |  test-support <id> <ruta>…  |  test-patterns <patrón>…  |  test-cmd "<glob>" "<cmd {files}>"  |  done <id> [--sin-revision]  |  shelve <id> "motivo"  |  postpone <id> "disparador"';
+const USAGE = 'Uso: node .harness/spec.mjs <interview|critique|answer|force-ready|approve|start|tests-ready|restore-tests|done|unshelve|unpostpone> <id>  |  critique <id> [--sellar]  |  test-support <id> <ruta>…  |  test-patterns <patrón>…  |  test-cmd "<glob>" "<cmd {files}>"  |  max-active <n>  |  done <id> [--sin-revision]  |  shelve <id> "motivo"  |  postpone <id> "disparador"';
 const isMain = process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, "/").split("/").pop());
 if (isMain) {
   const [cmd, id, ...rest] = process.argv.slice(2);
-  const cmds = { interview, critique: (x) => critique(x, rest), "test-support": (x) => testSupport(x, rest), "test-patterns": (x) => testPatterns([x, ...rest]), "test-cmd": (x) => testCmd(x, rest.join(" ")), answer, "force-ready": forceReady, approve, start, "tests-ready": testsReadyCmd, "restore-tests": restoreTests,
+  const cmds = { interview, critique: (x) => critique(x, rest), "test-support": (x) => testSupport(x, rest), "test-patterns": (x) => testPatterns([x, ...rest]), "test-cmd": (x) => testCmd(x, rest.join(" ")), "max-active": setMaxActive, answer, "force-ready": forceReady, approve, start, "tests-ready": testsReadyCmd, "restore-tests": restoreTests,
     done: (x) => done(x, rest), shelve: (x) => shelve(x, rest.join(" ")), unshelve, postpone: (x) => postpone(x, rest.join(" ")), unpostpone };
   if (!cmds[cmd] || !id) { console.log(USAGE); process.exit(1); }
   try { cmds[cmd](id); } catch (e) { console.error(`❌ ${e.message}`); process.exit(1); }

@@ -17,23 +17,30 @@ function decide(rel, spec) {
   if (any(rel, PROTECTED)) return `${rel} es del harness: los cambios de estado van por \`node .harness/spec.mjs …\` y los gates los cambia el dev.`;
   const rules = spec.rules ?? {};
   const tests = rules.test_patterns ?? DEFAULT_RULES.test_patterns;
-  const active = (spec.features ?? []).find((f) => f.status === "testing" || f.status === "in_progress");
-  if (!active) {
-    const review = (spec.features ?? []).find((f) => f.status === "review_pending");
+  const features = spec.features ?? [];
+  const active = features.filter((f) => f.status === "testing" || f.status === "in_progress");
+  if (!active.length) {
+    const review = features.find((f) => f.status === "review_pending");
     return review
       ? `La feature ${review.id} está en review_pending: no se edita código hasta cerrarla (spec.mjs done) o revertirla.`
       : "No hay feature en curso. El dev aprueba un spec y se empieza con `node .harness/spec.mjs start <id>` (para cambios pequeños, una feature sdd:false).";
   }
-  if (active.status === "testing") {
-    if (any(rel, [...tests, ...(active.test_support ?? [])])) return null;
-    return `Feature ${active.id} en fase de tests: solo se escriben tests (${tests.join(", ")}). Cierra la fase con \`spec.mjs tests-ready ${active.id}\`.`;
+  // Un test congelado no se toca, sea de la feature que sea.
+  const frozenBy = active.find((f) => f.frozen_tests && Object.prototype.hasOwnProperty.call(f.frozen_tests, rel));
+  if (frozenBy) return `${rel} es un test de aceptación congelado de la feature ${frozenBy.id}: no se modifica, se hace pasar.`;
+  // Con varias features abiertas, basta con que una lo permita (sus scopes no se solapan).
+  const reasons = [];
+  for (const f of active) {
+    if (f.status === "testing") {
+      if (any(rel, [...tests, ...(f.test_support ?? [])])) return null;
+      reasons.push(`${f.id} está en fase de tests: solo tests (${tests.join(", ")}); cierra con \`spec.mjs tests-ready ${f.id}\``);
+    } else {
+      const scope = f.scope ?? [];
+      if (!scope.length || any(rel, scope)) return null;
+      reasons.push(`fuera del scope aprobado de ${f.id}: ${scope.join(", ")}`);
+    }
   }
-  if (active.frozen_tests && Object.prototype.hasOwnProperty.call(active.frozen_tests, rel)) {
-    return `${rel} es un test de aceptación congelado de la feature ${active.id}: no se modifica, se hace pasar.`;
-  }
-  const scope = active.scope ?? [];
-  if (scope.length && !any(rel, scope)) return `${rel} está fuera del scope aprobado de la feature ${active.id}: ${scope.join(", ")}.`;
-  return null;
+  return `${rel} no lo permite ninguna feature abierta — ${reasons.join("; ")}.`;
 }
 
 function main() {

@@ -1,7 +1,7 @@
 // Gates deterministas: comandos del repo + diff-scope + tests congelados.
 import { execSync } from "node:child_process";
 import { mkdirSync, writeFileSync, existsSync, readFileSync } from "node:fs";
-import { ALWAYS, MANAGED, changedFiles, matchesAny, readGatesConfig } from "./common.mjs";
+import { ALWAYS, MANAGED, changedFiles, matchesAny, readGatesConfig, loadSpec, claimedByOthers } from "./common.mjs";
 import { frozenViolations, acceptanceGate } from "./testfirst.mjs";
 
 // 64 MB: la salida completa de la suite no debe cortarse (el límite por defecto de execSync es 1 MB).
@@ -59,11 +59,12 @@ export function saveLog(task, gateName, out, dir = new URL("./logs/", import.met
 }
 
 // Solo se pueden tocar el scope aprobado, la memoria/estado del harness y los tests congelados de la feature.
-export function diffScopeGate(task) {
+// Lo que es de otra feature abierta en paralelo no cuenta (ni se commitea con esta).
+export function diffScopeGate(task, spec = safeSpec()) {
   const declared = task.scope ?? [];
   if (declared.length === 0) return { ok: true, out: "" };
   const allowed = [...declared, ...ALWAYS, ...MANAGED, ...Object.keys(task.frozen_tests ?? {})];
-  const outside = changedFiles().filter((f) => !matchesAny(f, allowed));
+  const outside = changedFiles().filter((f) => !matchesAny(f, allowed) && !(spec && claimedByOthers(spec, task, f)));
   return outside.length === 0 ? { ok: true, out: "" } : { ok: false, out: `Archivos fuera de scope: ${outside.join(", ")}` };
 }
 
@@ -75,6 +76,8 @@ export function tasksCompleteGate(task) {
   return open.length === 0 ? { ok: true, out: "" }
     : { ok: false, out: `[gates] Tareas sin marcar en ${path} (marca [x] las hechas; si una ya no aplica, dilo al dev):\n${open.join("\n")}` };
 }
+
+function safeSpec() { try { return loadSpec(); } catch { return null; } }
 
 export function frozenGate(task) {
   const bad = frozenViolations(task);

@@ -1,0 +1,58 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { makeRepo, addFeatures, approveFeature, markTasks, spec, orch, sh, git, write, read, readJson, FEATURE, SUM_TESTS, SUM_IMPL } from "./helpers.mjs";
+
+const MUL = { ...FEATURE, id: "2", name: "mul", title: "Multiplicar", scope: ["src/mul.mjs"], acceptance: ["mul(a, b) devuelve a * b", "mul lanza TypeError si algún argumento no es número"] };
+const MUL_TESTS = SUM_TESTS.replaceAll("sum", "mul").replaceAll("[1/", "[2/").replace("mul(2, 3), 5", "mul(2, 3), 6");
+const MUL_IMPL = SUM_IMPL.replaceAll("sum", "mul").replace("a + b", "a * b");
+const guard = (dir, file) => sh(dir, process.execPath, [".harness/hooks/guard.mjs"], JSON.stringify({ cwd: dir, tool_input: { file_path: join(dir, file) } }));
+
+test("varias features en paralelo: cada una ve, verifica y commitea solo lo suyo", () => {
+  const dir = makeRepo();
+  addFeatures(dir, [FEATURE, MUL, { ...FEATURE, id: "3", name: "solapa", scope: ["src/"] }]);
+  for (const f of [FEATURE, MUL, { ...FEATURE, id: "3", name: "solapa" }]) approveFeature(dir, f);
+
+  assert.equal(spec(dir, "start", "1").status, 0);
+  let r = spec(dir, "start", "2");
+  assert.match(r.out, /Una feature a la vez[\s\S]*max-active/, "por defecto, una a la vez, y dice cómo cambiarlo");
+
+  assert.equal(spec(dir, "max-active", "3").status, 0);
+  assert.equal(spec(dir, "start", "2").status, 0);
+  r = spec(dir, "start", "3");
+  assert.match(r.out, /se solapa con el de 1/, "src/ choca con src/sum.mjs");
+
+  // Fase de tests de las dos a la vez: cada tests-ready congela solo los suyos.
+  write(dir, "test/sum.test.mjs", SUM_TESTS);
+  write(dir, "test/mul.test.mjs", MUL_TESTS);
+  r = spec(dir, "tests-ready", "1");
+  assert.equal(r.status, 0, r.out);
+  assert.deepEqual(Object.keys(readJson(dir, "spec.json").features[0].frozen_tests), ["test/sum.test.mjs"]);
+  r = spec(dir, "tests-ready", "2");
+  assert.equal(r.status, 0, r.out);
+  assert.deepEqual(Object.keys(readJson(dir, "spec.json").features[1].frozen_tests), ["test/mul.test.mjs"]);
+
+  // El hook permite el scope de cualquiera de las dos, y nada más.
+  assert.equal(guard(dir, "src/sum.mjs").status, 0);
+  assert.equal(guard(dir, "src/mul.mjs").status, 0);
+  assert.match(guard(dir, "src/otro.mjs").stderr, /no lo permite ninguna feature abierta/);
+  assert.match(guard(dir, "test/mul.test.mjs").stderr, /congelado de la feature 2/);
+
+  // Implementadas las dos; --verify de la 1 no ve ni commitea lo de la 2.
+  write(dir, "src/sum.mjs", SUM_IMPL); markTasks(dir, FEATURE);
+  write(dir, "src/mul.mjs", MUL_IMPL); markTasks(dir, MUL);
+  r = orch(dir, "--verify", "1");
+  assert.equal(r.status, 0, r.out);
+  const committed = git(dir, "show", "--name-only", "--format=", "HEAD~1");
+  assert.match(committed, /src\/sum\.mjs/);
+  assert.doesNotMatch(committed, /mul/, "lo de la feature 2 no entra en el commit de la 1");
+  assert.match(git(dir, "status", "--porcelain"), /src\/mul\.mjs/, "y sigue sin commitear");
+
+  // La 2 se cierra después, con lo suyo. La 1 sigue en review_pending (p. ej. esperando una comprobación).
+  r = orch(dir, "--verify", "2");
+  assert.equal(r.status, 0, r.out);
+  assert.match(git(dir, "show", "--name-only", "--format=", "HEAD~1"), /src\/mul\.mjs/);
+  const s = readJson(dir, "spec.json");
+  assert.deepEqual([s.features[0].status, s.features[1].status], ["review_pending", "review_pending"]);
+  assert.equal(git(dir, "status", "--porcelain").trim(), "");
+});
