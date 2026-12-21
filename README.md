@@ -67,6 +67,10 @@ interview → critique → (crítico con contexto limpio, dev decide los ❓) �
 | `node .harness/orchestrator.mjs --dry-run` | Cola, en curso, dependencias, caducadas, apartadas, pospuestas |
 | `shelve`/`unshelve`, `postpone`/`unpostpone` | Apartar o posponer (con motivo o disparador) |
 
+### Decisiones del dev sin comandos
+
+Los comandos marcados como «(dev)» los decide el dev, pero no los teclea: el agente le pregunta con opciones y, con un sí, los ejecuta añadiendo `--confirmado "<lo que dijo>"`. Cada decisión queda en `progress/dev-confirmations.md`. Las enmiendas de tests que no cambian lo que el spec espera (tipos, fixtures, aserciones mal acotadas) las hace el agente solo y las revisa `sdd-diff-reviewer`.
+
 ### Por qué así
 
 - **Roles con contexto limpio** (`.harness/roles/`): el crítico del spec, el autor de tests y el revisor del diff no ven el trabajo de quien les precede, así no comparten sus puntos ciegos. En Claude Code se instalan como subagentes (`.claude/agents/sdd-*.md`); en otros agentes, como una sesión nueva con el prompt del rol.

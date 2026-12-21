@@ -347,6 +347,20 @@ test("enmienda de un test congelado mal escrito: el dev la abre, se corrige, --v
   assert.equal(readJson(dir, "spec.json").features[0].test_amendments, 1);
 });
 
+test("--confirmado: el agente ejecuta una decisión del dev y queda registrada (sin ensuciar los argumentos)", () => {
+  const dir = makeRepo();
+  addFeatures(dir, [FEATURE]);
+  spec(dir, "interview", "1"); fillInterview(dir, FEATURE); fillCritique(dir, FEATURE); spec(dir, "answer", "1");
+  let r = spec(dir, "approve", "1", "--confirmado", "sí, apruébala con esas suposiciones");
+  assert.equal(r.status, 0, r.out);
+  assert.match(read(dir, "progress/dev-confirmations.md"), /spec\.mjs approve 1` · dev: «sí, apruébala con esas suposiciones»/);
+  r = spec(dir, "shelve", "1", "no toca esta semana, primero el móvil", "--confirmado", "sí, apártala");
+  assert.equal(r.status, 0, r.out);
+  assert.equal(readJson(dir, "spec.json").features[0].shelved_reason, "no toca esta semana, primero el móvil", "el --confirmado no se cuela en el motivo");
+  assert.equal(git(dir, "status", "--porcelain").trim(), "", "todo commiteado");
+  assert.match(spec(dir, "approve", "1", "--confirmado").out, /necesita lo que dijo el dev/);
+});
+
 test("tests-ready rechaza tests que ya pasan sin implementación", () => {
   const dir = makeRepo();
   addFeatures(dir, [FEATURE]);

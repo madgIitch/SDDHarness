@@ -98,7 +98,7 @@ async function verify(spec, state, branch) {
   if (task.spec_approved !== true) throw new Error(`La feature ${VERIFY_ID} no está aprobada.`);
   if (approvalStale(task)) throw new Error(`La entrevista de ${VERIFY_ID} cambió tras aprobar: el dev tiene que volver a aprobar.`);
   if (task.status === "testing") throw new Error(`La feature ${VERIFY_ID} está en testing: cierra antes la fase de tests con spec.mjs tests-ready ${VERIFY_ID}.`);
-  if (task.test_amend) throw new Error(`La feature ${VERIFY_ID} tiene una enmienda de tests abierta (${task.test_amend.reason}). El dev la cierra con: spec.mjs amend-tests ${VERIFY_ID} --cerrar`);
+  if (task.test_amend) throw new Error(`La feature ${VERIFY_ID} tiene una enmienda de tests abierta (${task.test_amend.reason}). Ciérrala con: spec.mjs amend-tests ${VERIFY_ID} --cerrar`);
   // Compatibilidad: features aprobadas antes de test-first (o sdd:false) se pueden verificar sin `start` explícito.
   if (["pending", "spec_ready"].includes(task.status) && !task.test_first) startFeature(spec, task);
   if (task.status !== "in_progress") throw new Error(`La feature ${VERIFY_ID} está en ${task.status}: --verify espera in_progress (spec.mjs start ${VERIFY_ID}).`);

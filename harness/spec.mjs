@@ -394,7 +394,7 @@ function amendTests(id, rest) {
     commit(["spec.json"], `chore: #${f.id} enmienda de tests abierta`);
     console.log(`Enmienda abierta en ${id}: ya se pueden editar ${Object.keys(f.frozen_tests).join(", ")}.`);
     console.log("Corrige SOLO lo que dice el motivo: arreglar el test, no ablandar lo que comprueba. --verify no pasa hasta cerrarla.");
-    console.log(`Al terminar, el dev cierra con: node .harness/spec.mjs amend-tests ${id} --cerrar`);
+    console.log(`Al terminar, ciérrala con: node .harness/spec.mjs amend-tests ${id} --cerrar`);
     return;
   }
   if (!f.test_amend) throw new Error(`Feature ${id} no tiene una enmienda de tests abierta.`);
@@ -453,6 +453,7 @@ function done(id, flags) {
     if (!verdict) throw new Error(`Falta la revisión del diff en ${reviewPath} (rol .harness/roles/diff-reviewer.md, con una línea "Veredicto: APROBADO" o "Veredicto: CAMBIOS"). Para saltarla: spec.mjs done ${id} --sin-revision`);
     if (verdict === "CAMBIOS") throw new Error(`La revisión del diff pide cambios (${reviewPath}). Corrige, vuelve a pasar --verify y repite la revisión.`);
   }
+  if (f.test_amendments) console.log(`Enmiendas de tests congelados en esta feature: ${f.test_amendments} (detalle en progress/test-amendments_${f.name}.md).`);
   f.status = "done"; f.done_at = new Date().toISOString();
   saveSpec(spec);
   clearFrozen(f);
@@ -515,12 +516,34 @@ function unpostpone(id) {
   console.log(`Feature ${id} reactivada → ${f.status}.`);
 }
 
-const USAGE = 'Uso: node .harness/spec.mjs <interview|critique|answer|force-ready|approve|start|tests-ready|restore-tests|done|unshelve|unpostpone> <id>  |  critique <id> [--sellar]  |  test-support <id> <ruta>…  |  test-patterns <patrón>…  |  test-cmd "<glob>" "<cmd {files}>"  |  max-active <n>  |  amend-tests <id> "motivo"|--cerrar  |  scope <id> <ruta|glob>…  |  done <id> [--sin-revision]  |  shelve <id> "motivo"  |  postpone <id> "disparador"';
+const USAGE = '(cualquier comando admite --confirmado "<lo que dijo el dev>")  Uso: node .harness/spec.mjs <interview|critique|answer|force-ready|approve|start|tests-ready|restore-tests|done|unshelve|unpostpone> <id>  |  critique <id> [--sellar]  |  test-support <id> <ruta>…  |  test-patterns <patrón>…  |  test-cmd "<glob>" "<cmd {files}>"  |  max-active <n>  |  amend-tests <id> "motivo"|--cerrar  |  scope <id> <ruta|glob>…  |  done <id> [--sin-revision]  |  shelve <id> "motivo"  |  postpone <id> "disparador"';
 const isMain = process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, "/").split("/").pop());
+// Decisiones del dev que puede ejecutar el agente tras preguntar y recibir un sí explícito: el agente pasa
+// --confirmado "<lo que dijo el dev>" y queda registrado en progress/dev-confirmations.md. Así el dev decide
+// sin teclear comandos y queda constancia de qué aprobó.
+function extractConfirmation(argv) {
+  const at = argv.indexOf("--confirmado");
+  if (at === -1) return { argv, confirmation: null };
+  const confirmation = String(argv[at + 1] ?? "").trim();
+  if (!confirmation) throw new Error('--confirmado necesita lo que dijo el dev, p. ej. --confirmado "sí, apruébala"');
+  return { argv: [...argv.slice(0, at), ...argv.slice(at + 2)], confirmation };
+}
+function logConfirmation(cmd, id, rest, confirmation) {
+  const path = "progress/dev-confirmations.md";
+  mkdirSync("progress", { recursive: true });
+  const head = existsSync(path) ? readFileSync(path, "utf8").trimEnd() : "# Decisiones del dev ejecutadas por el agente\n\n> El agente preguntó, el dev contestó y el agente ejecutó el comando. Una línea por decisión.";
+  const line = `- ${new Date().toISOString().slice(0, 16).replace("T", " ")} · \`spec.mjs ${[cmd, id, ...rest].join(" ")}\` · dev: «${confirmation.replace(/\s+/g, " ")}»`;
+  writeFileSync(path, `${head}\n${line}\n`);
+  commit([path], `chore: decisión del dev (${cmd} ${id})`);
+}
+
 if (isMain) {
-  const [cmd, id, ...rest] = process.argv.slice(2);
+  let parsed;
+  try { parsed = extractConfirmation(process.argv.slice(2)); } catch (e) { console.error(`❌ ${e.message}`); process.exit(1); }
+  const [cmd, id, ...rest] = parsed.argv;
   const cmds = { interview, critique: (x) => critique(x, rest), "test-support": (x) => testSupport(x, rest), "test-patterns": (x) => testPatterns([x, ...rest]), "test-cmd": (x) => testCmd(x, rest.join(" ")), "max-active": setMaxActive, "amend-tests": (x) => amendTests(x, rest), scope: (x) => setScope(x, rest), answer, "force-ready": forceReady, approve, start, "tests-ready": testsReadyCmd, "restore-tests": restoreTests,
     done: (x) => done(x, rest), shelve: (x) => shelve(x, rest.join(" ")), unshelve, postpone: (x) => postpone(x, rest.join(" ")), unpostpone };
   if (!cmds[cmd] || !id) { console.log(USAGE); process.exit(1); }
   try { cmds[cmd](id); } catch (e) { console.error(`❌ ${e.message}`); process.exit(1); }
+  if (parsed.confirmation) logConfirmation(cmd, id, rest, parsed.confirmation);
 }
