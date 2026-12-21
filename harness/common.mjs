@@ -50,23 +50,32 @@ export function git(args, opts = {}) {
 
 // Commit de rutas concretas. Devuelve true si commiteó; avisa (no se traga) si falla por otro motivo.
 export function commit(paths, message) {
-  const list = paths.filter((p) => existsSync(p) || isTracked(p));
+  // Fuera lo que no existe y lo ignorado por .gitignore sin versionar (git add fallaría con todo el lote).
+  const list = paths.filter((p) => (existsSync(p) || isTracked(p)) && (isTracked(p) || !isIgnored(p)));
   if (!list.length) return false;
+  // Lo que ya estaba en el índice antes de esto (de otra sesión o del dev) no lo tocamos al deshacer.
+  const preStaged = new Set(stagedFiles());
   try {
     git(["add", "--", ...list]);
     if (!git(["diff", "--cached", "--name-only", "--", ...list]).trim()) return false;
     git(["commit", "-q", "-m", message, "--", ...list]);
     return true;
   } catch (e) {
+    // No dejar nada añadido al índice por nosotros: se colaría en el siguiente commit de cualquiera.
+    const added = stagedFiles().filter((p) => !preStaged.has(p) && list.some((l) => p === l || p.startsWith(l.endsWith("/") ? l : `${l}/`)));
+    if (added.length) { try { git(["reset", "-q", "--", ...added]); } catch {} }
     const why = String(e.stderr || e.message).trim().split("\n")[0];
     // El estado ya está guardado en disco: decir exactamente cómo completar el commit, sin dejarlo a la intuición.
     console.warn(`⚠️  Estado guardado, pero NO se pudo commitear (${message}): ${why}`);
     if (isLockError(e)) console.warn("   Sigue habiendo otro git en marcha. Si no hay ninguno, borra .git/index.lock (es un resto de un git que se cortó).");
     console.warn(`   Para completar el commit: git add -- ${list.join(" ")} && git commit -m ${JSON.stringify(message)} -- ${list.join(" ")}`);
+    console.warn("   (el índice queda como estaba: no se ha dejado nada añadido)");
     process.exitCode = 3; // 3 = hecho, pero falta el commit (no repetir el comando)
     return false;
   }
 }
+function stagedFiles() { try { return git(["diff", "--cached", "--name-only"]).split("\n").filter(Boolean).map(toPosix); } catch { return []; } }
+function isIgnored(p) { try { git(["check-ignore", "-q", "--", p]); return true; } catch { return false; } }
 function isTracked(p) { try { git(["ls-files", "--error-unmatch", "--", p]); return true; } catch { return false; } }
 
 export function loadSpec() {
@@ -104,10 +113,22 @@ export function otherActive(spec, f) {
   return others.length >= maxActive(spec) ? others[0] : null;
 }
 
-// Lo que "reclama" una feature en el árbol: su scope, sus tests congelados y su carpeta de spec.
-export const claims = (f) => [...(f.scope ?? []), ...Object.keys(f.frozen_tests ?? {}), `spec/${f.id}-${f.name}/`];
+// Lo que "reclama" una feature en el árbol: su scope, sus tests congelados, su carpeta de spec y su entrevista.
+export const claims = (f) => [...(f.scope ?? []), ...Object.keys(f.frozen_tests ?? {}), `spec/${f.id}-${f.name}/`, `.harness/interviews/${f.id}-${f.name}*`];
+const hasTag = (path, id) => { try { return new RegExp(`(?:\\[|@req\\s+)${escapeRe(id)}/R\\d+\\b`).test(readFileSync(path, "utf8")); } catch { return false; } };
 // ¿Es de otra feature abierta? Con varias en paralelo, sus ficheros sin commitear no son de esta.
-export const claimedByOthers = (spec, f, path) => activeFeatures(spec, f).some((o) => matchesAny(path, claims(o)));
+// Incluye los tests que está escribiendo otra feature en fase testing (llevan su etiqueta aunque aún no estén congelados).
+export function claimedByOthers(spec, f, path) {
+  return activeFeatures(spec, f).some((o) => matchesAny(path, claims(o))
+    || (o.status === "testing" && matchesAny(path, spec.rules?.test_patterns ?? DEFAULT_RULES.test_patterns) && hasTag(path, o.id)));
+}
+
+// Lo que el commit feat(<name>) de una feature se puede llevar: lo suyo y la memoria compartida.
+// Con scope declarado, nada de fuera (trabajo de otra sesión, cambios del dev, un upgrade sin commitear).
+export function ownFiles(spec, f, files) {
+  const own = f.scope?.length ? [...claims(f), "docs/", "progress/", "spec.json"] : null;
+  return files.filter((p) => !claimedByOthers(spec, f, p) && (!p.startsWith(".harness/interviews/") || matchesAny(p, claims(f))) && (!own || matchesAny(p, own)));
+}
 // Dos scopes se solapan si alguna entrada de uno encaja con alguna del otro (o son la misma).
 export function scopesOverlap(a, b) {
   for (const pa of a.scope ?? []) for (const pb of b.scope ?? []) {
