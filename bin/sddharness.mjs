@@ -8,18 +8,26 @@ import { join } from "node:path";
 import { install, VERSION, INSTALL_CMD, BUILTIN_GATES } from "../lib/install.mjs";
 import { STATUSES, ACTIVE } from "../harness/common.mjs";
 import { sounds } from "../lib/sounds.mjs";
+import { commit } from "../harness/common.mjs";
 
 const root = process.cwd();
 const [cmd = "help"] = process.argv.slice(2);
 
 function runInstall(label) {
+  const doCommit = process.argv.includes("--commit");
   console.log(`\n== sddharness ${label} v${VERSION}\n`);
-  const { legacy, notes } = install(root);
+  const { legacy, notes, files } = install(root);
   console.log(`\n✅ Hecho.${legacy ? " Migrado desde la versión bash." : ""}`);
   if (notes.length) { console.log("\nA revisar:"); notes.forEach((n) => console.log(`  - ${n}`)); }
-  console.log("\nSiguiente: revisa `git status` y commitea SOLO los ficheros del harness, p. ej.:");
-  console.log(`  git add .harness HARNESS.md CLAUDE.md AGENTS.md .claude .gitignore docs spec.json && git commit -m "chore: sddharness v${VERSION}"`);
-  console.log("  (no uses git add -A si tienes trabajo en curso: se colaría en el commit del upgrade)");
+  const message = `chore: sddharness v${VERSION}`;
+  if (!files.length) console.log("\nNingún fichero cambió: no hay nada que commitear.");
+  else if (doCommit) {
+    if (commit(files, message)) console.log(`\nCommit "${message}" con solo los ${files.length} ficheros del harness (tu trabajo en curso no entra).`);
+  } else {
+    console.log(`\nFicheros que ha cambiado el upgrade (${files.length}). Para commitear SOLO estos:`);
+    console.log(`  git add -- ${files.join(" ")} && git commit -m "${message}" -- ${files.join(" ")}`);
+    console.log(`  o la próxima vez: ${INSTALL_CMD} upgrade --commit`);
+  }
   console.log(`\nDiagnóstico en cualquier momento: ${INSTALL_CMD} doctor`);
 }
 
@@ -93,5 +101,5 @@ try {
     if (mode !== "off") console.log("  Otro sonido: variables SDDHARNESS_SOUND_DONE / SDDHARNESS_SOUND_ATTENTION con la ruta del archivo.");
   }
   else if (cmd === "version" || cmd === "--version") console.log(VERSION);
-  else console.log(`sddharness v${VERSION}\n\nUso: ${INSTALL_CMD} <init|upgrade|doctor|sounds [on|off]|version>\n\n  init     instala en el repo actual\n  upgrade  actualiza (también desde la versión bash); no pisa memoria, spec.json ni gates\n  doctor   diagnóstico sin cambios\n  sounds   sonido al terminar y al pedir permiso (Claude Code, a nivel de usuario; Linux, Windows y macOS)`);
+  else console.log(`sddharness v${VERSION}\n\nUso: ${INSTALL_CMD} <init|upgrade|doctor|sounds [on|off]|version>\n\n  init     instala en el repo actual\n  upgrade  actualiza (también desde la versión bash); no pisa memoria, spec.json ni gates\n           --commit: commitea solo los ficheros que ha cambiado\n  doctor   diagnóstico sin cambios\n  sounds   sonido al terminar y al pedir permiso (Claude Code, a nivel de usuario; Linux, Windows y macOS)`);
 } catch (e) { console.error(`❌ ${e.message}`); process.exit(1); }

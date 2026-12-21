@@ -91,3 +91,28 @@ test("upgrade guarda aparte los cambios hechos a mano en los scripts del harness
   const again = node(dir, BIN, "upgrade");
   assert.doesNotMatch(again.out, /cambios locales/, "sin cambios nuevos, no vuelve a avisar");
 });
+
+test("upgrade --commit commitea solo los ficheros que ha cambiado, no el trabajo en curso de docs/ ni .harness/", () => {
+  const dir = makeRepo();
+  write(dir, ".harness/VERSION", "0.0.0\n"); write(dir, "HARNESS.md", read(dir, "HARNESS.md") + "\nviejo\n");
+  git(dir, "add", "-A"); git(dir, "commit", "-qm", "harness viejo");
+  // Trabajo en curso de otra feature en sitios que el upgrade comparte.
+  write(dir, "docs/DECISIONS.md", read(dir, "docs/DECISIONS.md") + "\n## WIP del 367\n");
+  write(dir, ".harness/interviews/367-x.md", "entrevista en curso\n");
+  write(dir, "src/wip.mjs", "// a medias\n");
+  const r = node(dir, BIN, "upgrade", "--commit");
+  assert.equal(r.status, 0, r.out);
+  const files = git(dir, "show", "--name-only", "--format=", "HEAD").trim().split("\n");
+  assert.ok(files.includes(".harness/VERSION") && files.includes("HARNESS.md"), files.join(","));
+  assert.ok(!files.some((f) => f.startsWith("docs/") || f.includes("interviews") || f.startsWith("src/")), files.join(","));
+  assert.match(git(dir, "status", "--porcelain", "-uall"), /docs\/DECISIONS\.md[\s\S]*src\/wip\.mjs/);
+});
+
+test("upgrade sin --commit imprime el comando exacto con solo sus ficheros", () => {
+  const dir = makeRepo();
+  write(dir, ".harness/VERSION", "0.0.0\n"); git(dir, "add", "-A"); git(dir, "commit", "-qm", "v vieja");
+  write(dir, "docs/DECISIONS.md", read(dir, "docs/DECISIONS.md") + "\nWIP\n");
+  const r = node(dir, BIN, "upgrade");
+  assert.match(r.out, /git add -- \.harness\/VERSION/);
+  assert.doesNotMatch(r.out, /git add -- [^\n]*docs\//);
+});

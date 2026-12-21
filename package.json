@@ -1,6 +1,6 @@
 {
   "name": "sddharness",
-  "version": "2.8.0",
+  "version": "2.8.1",
   "description": "Harness de Spec-Driven Development para agentes de código (Claude Code, Codex…): estado, gates deterministas, test-first y roles con contexto limpio. No lanza ningún LLM.",
   "type": "module",
   "bin": { "sddharness": "bin/sddharness.mjs" },

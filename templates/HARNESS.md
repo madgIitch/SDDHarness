@@ -6,7 +6,7 @@ Este repo usa un flujo SDD (Spec-Driven Development) controlado por `.harness/`.
 ## Reglas obligatorias
 
 - El agente de la sesión entrevista, escribe tests e implementa. El harness **no lanza ningún LLM**: guarda estado, ejecuta gates deterministas y escribe memoria.
-- Si falta `.harness/`, instálalo con `npx -y github:madgIitch/SDDHarness init`.
+- Si falta `.harness/`, instálalo con `npx -y github:madgIitch/SDDHarness init`. Para actualizar: `npx -y github:madgIitch/SDDHarness upgrade --commit` (commitea solo los ficheros del harness, no el trabajo en curso).
 - No implementar una feature sin `spec_approved: true`. La aprobación (`approve`), `force-ready` y `critique --sellar` los decide el dev; el agente nunca los ejecuta por su cuenta.
 - **Features abiertas a la vez** (`testing`, `in_progress` o `review_pending`): como mucho `rules.max_active_features` (por defecto 1; el dev lo cambia con `node .harness/spec.mjs max-active <n>`), y solo si sus `dependencies` están en `done`.
 - En paralelo, **cada fichero es de una sola feature**: `start` rechaza scopes que se solapen. Cada `tests-ready` congela solo los tests con su etiqueta `[<id>/Rn]`, y cada `--verify` commitea solo lo suyo: su scope, sus tests, su `spec/` y la memoria compartida (`docs/`, `progress/`, `spec.json`). Lo demás (otras features, otra sesión en el mismo árbol, cambios del dev) se queda sin commitear y se lista. Los gates de typecheck, lint y tests sí ven el árbol entero: si el trabajo a medias de otra feature los rompe, termínalo o apártalo antes.
