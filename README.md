@@ -8,7 +8,7 @@ Desde la raíz del repo (necesita `git` y `node` ≥ 18):
 
 ```bash
 npx -y github:madgIitch/SDDHarness init      # repo nuevo
-npx -y github:madgIitch/SDDHarness upgrade   # repo existente, también con la versión bash antigua
+npx -y github:madgIitch/SDDHarness upgrade   # repo existente, también con la versión bash antigua (--commit: commitea solo lo suyo)
 npx -y github:madgIitch/SDDHarness doctor    # diagnóstico, no cambia nada
 npx -y github:madgIitch/SDDHarness sounds    # opcional: sonido al terminar y al pedir permiso
 ```
@@ -21,9 +21,7 @@ Para fijar una versión: `npx -y github:madgIitch/SDDHarness#v2.0.0 upgrade`.
 
 ```bash
 cd mi-repo
-npx -y github:madgIitch/SDDHarness upgrade
-git diff                 # revisa
-git add -A && git commit -m "chore: sddharness v2"
+npx -y github:madgIitch/SDDHarness upgrade --commit   # commitea solo los ficheros del harness que cambió
 ```
 
 Qué hace en la migración:
