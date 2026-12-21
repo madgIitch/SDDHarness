@@ -9,6 +9,7 @@ Comprueba:
 3. Errores y casos límite del `design.md` tratados.
 4. Decisiones nuevas reflejadas en `docs/DECISIONS.md`.
 5. Riesgos: seguridad, secretos, migraciones irreversibles, rendimiento obvio.
+6. Si existe `progress/test-amendments_<name>.md`: cada enmienda de un test congelado arregla lo que dice su motivo y **no ablanda** lo que el test comprueba (aserciones quitadas o relajadas, casos borrados, mocks nuevos sobre lo que se prueba). Una enmienda que ablanda es un hallazgo bloqueante.
 
 ## Salida
 
