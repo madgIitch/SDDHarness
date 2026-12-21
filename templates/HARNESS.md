@@ -50,6 +50,7 @@ Las fases críticas las hace un agente que **no ha visto** el trabajo anterior. 
    - Hacer pasar los tests congelados sin modificarlos (gate `frozen-tests`). Se pueden añadir tests unitarios nuevos.
    - `node .harness/orchestrator.mjs --verify <id>`: gates; si pasan, commitea `feat(<name>)`, escribe `progress/` → `review_pending`. Si fallan, imprime el fallo y no cambia el estado.
    - Si un test congelado se tocó por error: `node .harness/spec.mjs restore-tests <id>`.
+   - Si un test congelado **está mal** (no compila, asume algo que el spec no dice): el agente para y lo explica; el dev abre una enmienda con `node .harness/spec.mjs amend-tests <id> "motivo"`, el agente corrige solo eso y el dev la cierra con `amend-tests <id> --cerrar`. El diff queda en `progress/test-amendments_<name>.md` para la revisión.
 6. **Revisar**
    - Subagente `sdd-diff-reviewer` → `progress/diffreview_<name>.md` con `Veredicto: APROBADO` o `Veredicto: CAMBIOS`.
    - Smoke test humano y `node .harness/spec.mjs done <id>` (`--sin-revision` solo por decisión del dev).

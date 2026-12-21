@@ -118,7 +118,7 @@ export function testsReady(spec, f, cfg = readGatesConfig()) {
 
 // Copia local de los tests congelados en un JSON: si fueran archivos .test.* los recogería el runner de tests.
 const snapshotPath = (f) => `${FROZEN_DIR}/${String(f.id).replace(/[^\w.-]+/g, "_")}.json`;
-function snapshot(f, files) {
+export function snapshot(f, files) {
   mkdirSync(FROZEN_DIR, { recursive: true });
   writeFileSync(snapshotPath(f), JSON.stringify(Object.fromEntries(files.map((p) => [p, readFileSync(p).toString("base64")]))));
 }
@@ -144,3 +144,11 @@ export function restoreFrozen(f) {
 }
 
 export function clearFrozen(f) { rmSync(snapshotPath(f), { force: true }); }
+
+// Contenido congelado de cada test (desde la copia local), o null si no hay copia en esta máquina.
+export function frozenContents(f) {
+  const sp = snapshotPath(f);
+  if (!existsSync(sp)) return null;
+  const snap = JSON.parse(readFileSync(sp, "utf8"));
+  return Object.fromEntries(Object.entries(snap).map(([p, b64]) => [p, Buffer.from(b64, "base64").toString("utf8")]));
+}

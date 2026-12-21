@@ -27,7 +27,8 @@ function decide(rel, spec) {
   }
   // Un test congelado no se toca, sea de la feature que sea.
   const frozenBy = active.find((f) => f.frozen_tests && Object.prototype.hasOwnProperty.call(f.frozen_tests, rel));
-  if (frozenBy) return `${rel} es un test de aceptación congelado de la feature ${frozenBy.id}: no se modifica, se hace pasar.`;
+  if (frozenBy && frozenBy.test_amend) return null; // enmienda abierta por el dev
+  if (frozenBy) return `${rel} es un test de aceptación congelado de la feature ${frozenBy.id}: no se modifica, se hace pasar. Si está mal, para y pide al dev: node .harness/spec.mjs amend-tests ${frozenBy.id} "motivo"`;
   // Con varias features abiertas, basta con que una lo permita (sus scopes no se solapan).
   const reasons = [];
   for (const f of active) {

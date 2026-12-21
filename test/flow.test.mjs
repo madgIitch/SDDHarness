@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { makeRepo, addFeatures, approveFeature, fillInterview, fillCritique, markTasks, spec, orch, git, write, read, readJson, exists, FEATURE, SUM_TESTS, SUM_IMPL, node, BIN } from "./helpers.mjs";
+import { join } from "node:path";
+import { makeRepo, addFeatures, approveFeature, fillInterview, fillCritique, markTasks, spec, orch, git, write, read, readJson, exists, FEATURE, SUM_TESTS, SUM_IMPL, node, BIN, sh } from "./helpers.mjs";
 
 test("init crea harness, memoria, gitignore, hook y HARNESS.md gestionado; doctor en verde", () => {
   const dir = makeRepo();
@@ -313,6 +314,37 @@ test("un gate sin cmd que no es integrado falla con un mensaje claro (antes: run
   assert.notEqual(r.status, 0);
   assert.match(r.out, /El gate "gate-fantasma" no tiene "cmd" y no es un gate integrado/);
   assert.match(node(dir, BIN, "doctor").out, /gate gate-fantasma: sin "cmd"/);
+});
+
+test("enmienda de un test congelado mal escrito: el dev la abre, se corrige, --verify espera y queda el diff", () => {
+  const dir = makeRepo();
+  addFeatures(dir, [FEATURE]);
+  approveFeature(dir, FEATURE);
+  spec(dir, "start", "1");
+  // Test congelado con un fallo propio: espera 6 en vez de 5 (como el "as never" que rompe el typecheck).
+  write(dir, "test/sum.test.mjs", SUM_TESTS.replace("sum(2, 3), 5", "sum(2, 3), 6"));
+  assert.equal(spec(dir, "tests-ready", "1").status, 0);
+  write(dir, "src/sum.mjs", SUM_IMPL); markTasks(dir, FEATURE);
+  assert.match(orch(dir, "--verify", "1").out, /Gate fallido: test/, "la implementación correcta no pasa por culpa del test");
+
+  const guard = () => sh(dir, process.execPath, [".harness/hooks/guard.mjs"], JSON.stringify({ cwd: dir, tool_input: { file_path: join(dir, "test/sum.test.mjs") } }));
+  assert.match(guard().stderr, /amend-tests 1 "motivo"/, "sin enmienda, el hook bloquea y dice cómo pedirla");
+  assert.match(spec(dir, "amend-tests", "1", "corto").out, /mínimo 10 caracteres/);
+  let r = spec(dir, "amend-tests", "1", "el test espera 6 para 2+3; el spec dice a + b");
+  assert.equal(r.status, 0, r.out);
+  assert.equal(guard().status, 0, "con la enmienda abierta, se puede editar");
+  assert.match(orch(dir, "--verify", "1").out, /enmienda de tests abierta/);
+
+  write(dir, "test/sum.test.mjs", SUM_TESTS);
+  r = spec(dir, "amend-tests", "1", "--cerrar");
+  assert.equal(r.status, 0, r.out);
+  const log = read(dir, "progress/test-amendments_sum.md");
+  assert.match(log, /Motivo: el test espera 6 para 2\+3/);
+  assert.match(log, /- .*sum\(2, 3\), 6\)[\s\S]*\+ .*sum\(2, 3\), 5\)/);
+  assert.equal(guard().status, 2, "vuelve a estar congelado");
+  r = orch(dir, "--verify", "1");
+  assert.equal(r.status, 0, r.out);
+  assert.equal(readJson(dir, "spec.json").features[0].test_amendments, 1);
 });
 
 test("tests-ready rechaza tests que ya pasan sin implementación", () => {

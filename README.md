@@ -60,6 +60,7 @@ interview → critique → (crítico con contexto limpio, dev decide los ❓) �
 | `node .harness/orchestrator.mjs --verify <id>` | Gates (incluye `frozen-tests` y `diff-scope`) → commit → `review_pending` |
 | `node .harness/spec.mjs done <id>` | Exige `progress/diffreview_<name>.md` con `Veredicto: APROBADO` |
 | `node .harness/spec.mjs restore-tests <id>` | Restaura los tests congelados |
+| `node .harness/spec.mjs amend-tests <id> "motivo"` / `--cerrar` | (dev) Enmienda de un test congelado que está mal; deja el diff en `progress/test-amendments_<name>.md` |
 | `node .harness/spec.mjs test-support <id> <ruta>…` | (dev) Fixtures que se pueden escribir en la fase de tests |
 | `node .harness/spec.mjs test-patterns "<patrón>"…` | (dev) Patrones extra que cuentan como test |
 | `node .harness/spec.mjs scope <id> <ruta\|glob>…` | (dev) Ajusta el scope de una feature aprobada sin reabrir la entrevista (queda en su `design.md`) |

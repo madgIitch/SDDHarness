@@ -1,8 +1,8 @@
 // CLI del ciclo de vida de una feature. Determinista: no lanza ningún LLM.
 import { writeFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { loadSpec, saveSpec, feature, commit, pendingDeps, otherActive, activeFeatures, maxActive, scopesOverlap, changedFiles, matchesAny, git } from "./common.mjs";
+import { fileHash, loadSpec, saveSpec, feature, commit, pendingDeps, otherActive, activeFeatures, maxActive, scopesOverlap, changedFiles, matchesAny, git } from "./common.mjs";
 import { readInterview, writeInterview, renderInterview, interviewPath, answersHash, ADV_PLACEHOLDER } from "./interview.mjs";
-import { testsReady as checkTestsReady, restoreFrozen, clearFrozen, reqTag } from "./testfirst.mjs";
+import { testsReady as checkTestsReady, restoreFrozen, clearFrozen, reqTag, snapshot, frozenContents, untracedRequirements } from "./testfirst.mjs";
 import { prepareCritique, validateCritique, critiquePath, acceptanceHash, sealCritique } from "./critique.mjs";
 
 const SPECDIR = "spec";
@@ -373,6 +373,68 @@ function setMaxActive(n) {
   console.log(`Features abiertas a la vez: como mucho ${v}.${v > 1 ? " Cada una con un scope que no se solape con las demás; cada --verify commitea solo lo suyo." : ""}`);
 }
 
+/**
+ * (dev) Enmienda de tests congelados: para cuando un test de aceptación está mal (no compila, asume algo que el
+ * spec no dice) y la implementación ya existe, así que repetir la fase de tests no tiene sentido (no habría rojo).
+ *   amend-tests <id> "motivo"   → el hook deja editar los tests congelados de la feature; --verify no pasa.
+ *   amend-tests <id> --cerrar   → vuelve a congelar y deja el diff y el motivo en progress/test-amendments_<name>.md
+ *                                  para la revisión del diff (que comprueba que la enmienda arregla y no ablanda).
+ */
+function amendTests(id, rest) {
+  const spec = loadSpec();
+  const f = feature(spec, id);
+  if (f.status !== "in_progress" || !f.frozen_tests) throw new Error(`Feature ${id} no está en in_progress con tests congelados (está en ${f.status}).`);
+  if (!rest.includes("--cerrar")) {
+    const reason = rest.join(" ").trim();
+    if (f.test_amend) throw new Error(`Ya hay una enmienda abierta (${f.test_amend.reason}). Ciérrala con: spec.mjs amend-tests ${id} --cerrar`);
+    if (reason.length < 10) throw new Error('Indica el motivo (mínimo 10 caracteres): spec.mjs amend-tests <id> "qué está mal en el test"');
+    if (!frozenContents(f)) throw new Error("No hay copia de los tests congelados en esta máquina: no se podría dejar el diff de la enmienda.");
+    f.test_amend = { reason, opened_at: new Date().toISOString(), by: process.env.USER || process.env.USERNAME || "dev" };
+    saveSpec(spec);
+    commit(["spec.json"], `chore: #${f.id} enmienda de tests abierta`);
+    console.log(`Enmienda abierta en ${id}: ya se pueden editar ${Object.keys(f.frozen_tests).join(", ")}.`);
+    console.log("Corrige SOLO lo que dice el motivo: arreglar el test, no ablandar lo que comprueba. --verify no pasa hasta cerrarla.");
+    console.log(`Al terminar, el dev cierra con: node .harness/spec.mjs amend-tests ${id} --cerrar`);
+    return;
+  }
+  if (!f.test_amend) throw new Error(`Feature ${id} no tiene una enmienda de tests abierta.`);
+  const files = Object.keys(f.frozen_tests);
+  const missing = untracedRequirements(f, files.filter((p) => existsSync(p)));
+  if (missing.length) throw new Error(`Tras la enmienda faltan tests para: ${missing.map((n) => `R${n}`).join(", ")}. Un criterio no puede quedarse sin test.`);
+  const before = frozenContents(f) ?? {};
+  const changed = files.filter((p) => !existsSync(p) || readFileSync(p, "utf8") !== before[p]);
+  const diffs = changed.map((p) => {
+    const a = (before[p] ?? "").split("\n"), b = (existsSync(p) ? readFileSync(p, "utf8") : "").split("\n");
+    return [`### ${p}`, "", "```diff", ...lineDiff(a, b), "```", ""].join("\n");
+  });
+  const log = `progress/test-amendments_${f.name}.md`;
+  mkdirSync("progress", { recursive: true });
+  const head = existsSync(log) ? readFileSync(log, "utf8") : `# Enmiendas de tests congelados · ${f.id} · ${f.title ?? f.name}\n\n> La revisión del diff comprueba que cada enmienda arregla el test sin ablandar lo que comprueba.\n`;
+  writeFileSync(log, `${head.trimEnd()}\n\n## ${new Date().toISOString().slice(0, 10)} · ${f.test_amend.by}\n\nMotivo: ${f.test_amend.reason}\n\n${changed.length ? diffs.join("\n") : "(sin cambios en los tests)\n"}`);
+  f.frozen_tests = Object.fromEntries(files.filter((p) => existsSync(p)).map((p) => [p, fileHash(p)]));
+  snapshot(f, Object.keys(f.frozen_tests));
+  f.test_amendments = (f.test_amendments ?? 0) + 1;
+  delete f.test_amend;
+  saveSpec(spec);
+  commit(["spec.json", log], `chore: #${f.id} enmienda de tests cerrada`);
+  console.log(`Tests de ${id} congelados de nuevo (${changed.length} cambiado(s)). Enmienda registrada en ${log}.`);
+}
+
+// Diff mínimo por líneas (LCS) para dejar la enmienda legible sin depender de git.
+function lineDiff(a, b) {
+  const n = a.length, m = b.length, dp = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+  const out = [];
+  let i = 0, j = 0;
+  while (i < n && j < m) {
+    if (a[i] === b[j]) { i++; j++; continue; }
+    if (dp[i + 1][j] >= dp[i][j + 1]) out.push(`- ${a[i++]}`); else out.push(`+ ${b[j++]}`);
+  }
+  while (i < n) out.push(`- ${a[i++]}`);
+  while (j < m) out.push(`+ ${b[j++]}`);
+  return out;
+}
+
 function restoreTests(id) {
   const spec = loadSpec();
   const f = feature(spec, id);
@@ -453,11 +515,11 @@ function unpostpone(id) {
   console.log(`Feature ${id} reactivada → ${f.status}.`);
 }
 
-const USAGE = 'Uso: node .harness/spec.mjs <interview|critique|answer|force-ready|approve|start|tests-ready|restore-tests|done|unshelve|unpostpone> <id>  |  critique <id> [--sellar]  |  test-support <id> <ruta>…  |  test-patterns <patrón>…  |  test-cmd "<glob>" "<cmd {files}>"  |  max-active <n>  |  scope <id> <ruta|glob>…  |  done <id> [--sin-revision]  |  shelve <id> "motivo"  |  postpone <id> "disparador"';
+const USAGE = 'Uso: node .harness/spec.mjs <interview|critique|answer|force-ready|approve|start|tests-ready|restore-tests|done|unshelve|unpostpone> <id>  |  critique <id> [--sellar]  |  test-support <id> <ruta>…  |  test-patterns <patrón>…  |  test-cmd "<glob>" "<cmd {files}>"  |  max-active <n>  |  amend-tests <id> "motivo"|--cerrar  |  scope <id> <ruta|glob>…  |  done <id> [--sin-revision]  |  shelve <id> "motivo"  |  postpone <id> "disparador"';
 const isMain = process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, "/").split("/").pop());
 if (isMain) {
   const [cmd, id, ...rest] = process.argv.slice(2);
-  const cmds = { interview, critique: (x) => critique(x, rest), "test-support": (x) => testSupport(x, rest), "test-patterns": (x) => testPatterns([x, ...rest]), "test-cmd": (x) => testCmd(x, rest.join(" ")), "max-active": setMaxActive, scope: (x) => setScope(x, rest), answer, "force-ready": forceReady, approve, start, "tests-ready": testsReadyCmd, "restore-tests": restoreTests,
+  const cmds = { interview, critique: (x) => critique(x, rest), "test-support": (x) => testSupport(x, rest), "test-patterns": (x) => testPatterns([x, ...rest]), "test-cmd": (x) => testCmd(x, rest.join(" ")), "max-active": setMaxActive, "amend-tests": (x) => amendTests(x, rest), scope: (x) => setScope(x, rest), answer, "force-ready": forceReady, approve, start, "tests-ready": testsReadyCmd, "restore-tests": restoreTests,
     done: (x) => done(x, rest), shelve: (x) => shelve(x, rest.join(" ")), unshelve, postpone: (x) => postpone(x, rest.join(" ")), unpostpone };
   if (!cmds[cmd] || !id) { console.log(USAGE); process.exit(1); }
   try { cmds[cmd](id); } catch (e) { console.error(`❌ ${e.message}`); process.exit(1); }
