@@ -116,3 +116,17 @@ test("upgrade sin --commit imprime el comando exacto con solo sus ficheros", () 
   assert.match(r.out, /git add -- \.harness\/VERSION/);
   assert.doesNotMatch(r.out, /git add -- [^\n]*docs\//);
 });
+
+test("init en una carpeta que aún no es repo git lo crea; upgrade no", async () => {
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const a = mkdtempSync(join(tmpdir(), "sddh-norepo-"));
+  let r = node(a, BIN, "upgrade");
+  assert.notEqual(r.status, 0);
+  assert.match(r.out, /no es un repo git/);
+  r = node(a, BIN, "init", "#", "repo", "nuevo");
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /repo git creado/);
+  assert.match(r.out, /¿has pegado un comentario/);
+  assert.ok(exists(a, ".harness/VERSION"));
+});
