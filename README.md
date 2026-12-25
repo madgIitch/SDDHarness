@@ -6,11 +6,30 @@ Harness de **Spec-Driven Development** para agentes de código (Claude Code, Cod
 
 Desde la raíz del repo (necesita `git` y `node` ≥ 18):
 
+Copia solo la línea que necesites (no el bloque entero).
+
+Repo nuevo (si aún no es un repo git, lo crea):
+
 ```bash
-npx -y github:madgIitch/SDDHarness init      # repo nuevo
-npx -y github:madgIitch/SDDHarness upgrade   # repo existente, también con la versión bash antigua (--commit: commitea solo lo suyo)
-npx -y github:madgIitch/SDDHarness doctor    # diagnóstico, no cambia nada
-npx -y github:madgIitch/SDDHarness sounds    # opcional: sonido al terminar y al pedir permiso
+npx -y github:madgIitch/SDDHarness init
+```
+
+Repo existente, también con la versión bash antigua. `--commit` commitea solo los ficheros del harness:
+
+```bash
+npx -y github:madgIitch/SDDHarness upgrade --commit
+```
+
+Diagnóstico, sin cambiar nada:
+
+```bash
+npx -y github:madgIitch/SDDHarness doctor
+```
+
+Opcional, sonido al terminar y al pedir permiso (configuración de tu usuario de Claude Code, todos los proyectos):
+
+```bash
+npx -y github:madgIitch/SDDHarness sounds
 ```
 
 `init` y `upgrade` son idempotentes y no destructivos: reescriben el código del harness (`.harness/*.mjs`, hook, roles) y `HARNESS.md`, y **nunca** pisan `docs/`, `spec/`, `progress/`, `spec.json` ni tus gates (solo arreglan lo que la versión antigua generaba mal).
@@ -21,7 +40,7 @@ Para fijar una versión: `npx -y github:madgIitch/SDDHarness#v2.0.0 upgrade`.
 
 ```bash
 cd mi-repo
-npx -y github:madgIitch/SDDHarness upgrade --commit   # commitea solo los ficheros del harness que cambió
+npx -y github:madgIitch/SDDHarness upgrade --commit
 ```
 
 Qué hace en la migración:
@@ -107,5 +126,5 @@ Por feature: `dependencies`, `scope`, `test_support` (fixtures que se pueden esc
 ## Desarrollo
 
 ```bash
-npm test   # node --test: flujo completo, hook, modo desatendido y migración desde la versión bash
+npm test
 ```

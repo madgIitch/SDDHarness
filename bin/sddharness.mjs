@@ -11,12 +11,16 @@ import { sounds } from "../lib/sounds.mjs";
 import { commit } from "../harness/common.mjs";
 
 const root = process.cwd();
-const [cmd = "help"] = process.argv.slice(2);
+const [cmd = "help", ...extra] = process.argv.slice(2);
+// Argumentos sobrantes suelen ser comentarios pegados de la documentación (zsh no ignora "#" en la terminal).
+const KNOWN = new Set(["--commit", "on", "off"]);
+const stray = extra.filter((a) => !KNOWN.has(a));
+if (stray.length) console.log(`⚠️  Ignoro argumentos que no conozco: ${stray.join(" ")}${stray.some((a) => a.startsWith("#")) ? " (¿has pegado un comentario de la documentación?)" : ""}`);
 
 function runInstall(label) {
   const doCommit = process.argv.includes("--commit");
   console.log(`\n== sddharness ${label} v${VERSION}\n`);
-  const { legacy, notes, files } = install(root);
+  const { legacy, notes, files } = install(root, { createRepo: label === "init" });
   console.log(`\n✅ Hecho.${legacy ? " Migrado desde la versión bash." : ""}`);
   if (notes.length) { console.log("\nA revisar:"); notes.forEach((n) => console.log(`  - ${n}`)); }
   const message = `chore: sddharness v${VERSION}`;
