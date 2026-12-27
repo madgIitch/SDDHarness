@@ -15,7 +15,10 @@ export function sh(cwd, cmd, args, input, extraEnv = {}) {
 }
 export const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", env: ENV });
 export const node = (cwd, ...args) => sh(cwd, process.execPath, args);
-export const spec = (cwd, ...args) => node(cwd, ".harness/spec.mjs", ...args);
+// start exige objetivo y «hecho cuando»: los tests de otras cosas los pasan por defecto.
+export const GOAL = ["--objetivo", "el dev quiere una función de suma fiable para la calculadora", "--hecho-cuando", "los tests de aceptación pasan y la demo suma"];
+export const spec = (cwd, ...args) => node(cwd, ".harness/spec.mjs", ...args, ...(args[0] === "start" && !args.includes("--objetivo") && !args.includes("--sin-objetivo") ? GOAL : []))
+  ;
 export const orch = (cwd, ...args) => node(cwd, ".harness/orchestrator.mjs", ...args);
 
 export const write = (cwd, p, body) => { mkdirSync(dirname(join(cwd, p)), { recursive: true }); writeFileSync(join(cwd, p), body); };
@@ -25,12 +28,16 @@ export const readJson = (cwd, p) => JSON.parse(read(cwd, p));
 export const writeJson = (cwd, p, o) => write(cwd, p, JSON.stringify(o, null, 2) + "\n");
 
 // Repo node mínimo con tests `node --test` y el harness instalado.
-export function makeRepo({ install = true } = {}) {
+export function makeRepo({ install = true, factory = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "sddh-"));
   git(dir, "init", "-q", "-b", "main");
   writeJson(dir, "package.json", { name: "demo", type: "module", scripts: { test: "node --test" } });
   write(dir, "test/smoke.test.mjs", 'import test from "node:test";\ntest("smoke", () => {});\n');
-  if (install) { const r = node(dir, BIN, "init"); if (r.status !== 0) throw new Error(r.out); }
+  if (install) {
+    const r = node(dir, BIN, "init"); if (r.status !== 0) throw new Error(r.out);
+    // init activa prueba y enjambre (repo nuevo); el resto de tests los desactiva salvo que pidan la fábrica.
+    if (!factory) { const s = readJson(dir, "spec.json"); s.rules.require_proof = false; s.rules.break_review = false; writeJson(dir, "spec.json", s); }
+  }
   git(dir, "add", "-A"); git(dir, "commit", "-qm", "init");
   return dir;
 }

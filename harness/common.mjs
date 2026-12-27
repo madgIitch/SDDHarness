@@ -18,6 +18,9 @@ export const DEFAULT_RULES = {
   adversarial_review: true, // answer/approve exigen una crítica adversarial vigente (critique.mjs)
   max_critique_rounds: 2, // ronda 1 busca huecos; ronda 2 solo verifica; después decide el dev (critique --sellar)
   diff_review: true, // `done` exige progress/diffreview_<name>.md con veredicto
+  restate_goal: true, // `start` exige el objetivo con palabras del agente y un «hecho cuando» medible
+  require_proof: false, // `done` exige progress/proof_<name>.md: prueba de uso real por criterio (rol verifier)
+  break_review: false, // `done` exige progress/breakreview_<name>.md: agentes nuevos intentan romperlo (rol breaker)
   test_patterns: ["**/*.test.*", "**/*.spec.*", "**/test_*.py", "**/*_test.py", "**/*_test.go", "test/**", "tests/**", "__tests__/**"],
   guard: "block", // hook de Claude Code: block | warn | off
   trunk: "main",

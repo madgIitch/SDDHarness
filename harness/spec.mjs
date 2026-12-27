@@ -255,7 +255,7 @@ function approve(id) {
 }
 
 // Empieza a trabajar en una feature aprobada: testing (test-first) o in_progress.
-export function startFeature(spec, f) {
+export function startFeature(spec, f, { goal = null, requireGoal = false } = {}) {
   if (f.spec_approved !== true) throw new Error(`Feature ${f.id} no está aprobada (el dev corre spec.mjs approve ${f.id}).`);
   if (PARKED.includes(f.status)) throw new Error(`Feature ${f.id} está ${f.status}.`);
   if (!["pending", "spec_ready", "blocked"].includes(f.status)) throw new Error(`Feature ${f.id} está en ${f.status}: no se puede empezar.`);
@@ -273,15 +273,29 @@ export function startFeature(spec, f) {
     const clash = scopesOverlap(f, o);
     if (clash) throw new Error(`El scope de ${f.id} se solapa con el de ${o.id} (${o.status}): ${clash}. En paralelo cada fichero es de una sola feature: espera a cerrar ${o.id} o el dev ajusta uno de los dos scopes con: node .harness/spec.mjs scope <id> <ruta|glob>…`);
   }
+  if (requireGoal && spec.rules.restate_goal && f.sdd !== false) {
+    const bad = !goal || (goal.objective ?? "").trim().length < 20 || (goal.doneWhen ?? "").trim().length < 15;
+    if (bad) throw new Error([
+      `Antes de empezar ${f.id}, repite el objetivo con tus palabras y di qué cuenta como hecho, con una prueba medible.`,
+      "Un malentendido aquí cuesta un mensaje; descubierto al final, cuesta un día. Enséñaselo al dev y, si está de acuerdo:",
+      `  node .harness/spec.mjs start ${f.id} --objetivo "<qué quiere el dev y qué problema resuelve>" --hecho-cuando "<prueba: p. ej. un chat de 2.000 mensajes abre en <100 ms, en vídeo, sin quitar tests>" --confirmado "<lo que dijo>"`,
+    ].join("\n"));
+    f.goal = goal.objective.trim(); f.done_when = goal.doneWhen.trim();
+    const dir = `${SPECDIR}/${f.id}-${f.name}`;
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(`${dir}/goal.md`, `# ${f.id} · ${f.title ?? f.name} — Objetivo\n\n## Con palabras del agente\n\n${f.goal}\n\n## Hecho cuando\n\n${f.done_when}\n`);
+  }
   f.status = f.test_first ? "testing" : "in_progress";
   f.started_at = new Date().toISOString();
   try { f.start_commit = git(["rev-parse", "HEAD"]).trim(); } catch { /* repo sin commits */ }
 }
 
-function start(id) {
+const flag = (rest, name) => { const i = rest.indexOf(name); return i === -1 ? null : (rest[i + 1] ?? ""); };
+
+function start(id, rest = []) {
   const spec = loadSpec();
   const f = feature(spec, id);
-  startFeature(spec, f);
+  startFeature(spec, f, { requireGoal: true, goal: { objective: flag(rest, "--objetivo"), doneWhen: flag(rest, "--hecho-cuando") } });
   saveSpec(spec);
   if (f.status === "testing") {
     console.log(`Feature ${id} → testing. Fase 1: tests de aceptación con contexto limpio (rol .harness/roles/test-author.md).`);
@@ -359,6 +373,72 @@ function setScope(id, entries) {
   saveSpec(spec);
   commit(["spec.json", ...files], `spec: scope de #${f.id} ${f.name}`);
   console.log(`Feature ${id}: scope = ${f.scope.join(", ")} (la aprobación se mantiene).`);
+}
+
+/**
+ * Lecciones: cada corrección del dev se convierte en un check, para que el siguiente agente no pueda repetirla.
+ *   leccion "<lo que corregiste>"          → abre L<n> en docs/LESSONS.md
+ *   leccion L<n> --check "<qué lo impide>"  → la cierra con el check (mejor diseño > lint/test/guard > regla escrita)
+ */
+const LESSONS = "docs/LESSONS.md";
+export function readLessons() {
+  if (!existsSync(LESSONS)) return [];
+  return [...readFileSync(LESSONS, "utf8").matchAll(/^## (L\d+) · ([^·\n]+) · (abierta|cerrada)\s*$([\s\S]*?)(?=^## L\d+ · |(?![\s\S]))/gm)]
+    .map((m) => ({ id: m[1], date: m[2].trim(), status: m[3], body: m[4].trim() }));
+}
+function lesson(first, rest) {
+  mkdirSync("docs", { recursive: true });
+  let md = existsSync(LESSONS) ? readFileSync(LESSONS, "utf8") : LESSONS_HEAD;
+  if (/^L\d+$/.test(first ?? "")) {
+    const check = flag(rest, "--check");
+    if (!check || check.trim().length < 10) throw new Error('Uso: spec.mjs leccion L<n> --check "<qué lo impide ahora: regla de lint, test, regla del guard, cambio de diseño…>"');
+    const re = new RegExp(`^## ${first} · ([^·\\n]+) · abierta[ \\t]*$`, "m");
+    if (!re.test(md)) throw new Error(`No hay una lección abierta ${first} en ${LESSONS}.`);
+    md = md.replace(re, `## ${first} · $1 · cerrada`).replace(new RegExp(`(## ${first} · [^\\n]+\\n[\\s\\S]*?)Check: \\(pendiente\\)`), `$1Check: ${check.trim()}`);
+    writeFileSync(LESSONS, md);
+    commit([LESSONS], `docs: lección ${first} cerrada`);
+    console.log(`${first} cerrada: ${check.trim()}`);
+    return;
+  }
+  const text = [first, ...rest].join(" ").trim();
+  if (text.length < 10) throw new Error('Uso: spec.mjs leccion "<la corrección del dev, en una frase>"');
+  const n = readLessons().length + 1;
+  md = `${md.trimEnd()}\n\n## L${n} · ${new Date().toISOString().slice(0, 10)} · abierta\n\nCorrección: ${text}\nCheck: (pendiente)\n`;
+  writeFileSync(LESSONS, md);
+  commit([LESSONS], `docs: lección L${n}`);
+  console.log(`L${n} abierta. Ahora haz que ese error sea imposible, por este orden:`);
+  console.log("  1. cambia el código o el diseño para que no pueda pasar   2. regla de lint, test o regla del guard");
+  console.log("  3. regla escrita (docs/CONVENTIONS.md o un skill)         4. confiar en que alguien lo vea: no vale");
+  console.log(`Cuando exista el check: node .harness/spec.mjs leccion L${n} --check "<qué lo impide ahora>"`);
+}
+const LESSONS_HEAD = "# Lecciones\n\n> Cada corrección del dev se convierte en un check, para que el siguiente agente no pueda repetirla.\n> Orden: cambiar el diseño > lint, test o regla del guard > regla escrita. Una lección abierta es un error que todavía se puede repetir.\n";
+
+// (dev) Cambia una regla de spec.json (solo claves conocidas).
+function setRule(key, value) {
+  const spec = loadSpec();
+  if (!(key in spec.rules)) throw new Error(`Regla desconocida: ${key}. Conocidas: ${Object.keys(spec.rules).join(", ")}`);
+  let v = value;
+  try { v = JSON.parse(value); } catch { /* texto */ }
+  spec.rules[key] = v;
+  saveSpec(spec);
+  commit(["spec.json"], `chore: rules.${key} = ${JSON.stringify(v)}`);
+  console.log(`rules.${key} = ${JSON.stringify(v)}`);
+}
+
+// Prueba de uso real: progress/proof_<name>.md con una línea "- R<n>: <artefacto o 'cubierto por …'>" por criterio.
+export function validateProof(f) {
+  const path = `progress/proof_${f.name}.md`;
+  if (!existsSync(path)) return [`Falta ${path}: la prueba de que funciona usando la app (rol sdd-verifier), con una línea "- R<n>: <ruta del artefacto>" por criterio.`];
+  const lines = readFileSync(path, "utf8").split("\n");
+  const problems = [];
+  (f.acceptance ?? []).forEach((_, i) => {
+    const line = lines.find((l) => new RegExp(`^\\s*[-*]\\s*R${i + 1}\\s*:`).test(l));
+    if (!line) { problems.push(`R${i + 1} sin prueba en ${path}.`); return; }
+    if (/cubierto por/i.test(line)) return;
+    const paths = line.replace(/^[^:]*:/, "").split(/[\s`()\[\],]+/).filter((tok) => /[./]/.test(tok) && !/^https?:/.test(tok));
+    if (!paths.some((p) => existsSync(p))) problems.push(`R${i + 1}: ningún artefacto de la línea existe en esta máquina (${line.trim()}).`);
+  });
+  return problems;
 }
 
 // (dev) Cuántas features puede haber abiertas a la vez (testing, in_progress, review_pending).
@@ -453,6 +533,19 @@ function done(id, flags) {
     if (!verdict) throw new Error(`Falta la revisión del diff en ${reviewPath} (rol .harness/roles/diff-reviewer.md, con una línea "Veredicto: APROBADO" o "Veredicto: CAMBIOS"). Para saltarla: spec.mjs done ${id} --sin-revision`);
     if (verdict === "CAMBIOS") throw new Error(`La revisión del diff pide cambios (${reviewPath}). Corrige, vuelve a pasar --verify y repite la revisión.`);
   }
+  if (spec.rules.break_review && f.sdd !== false && !flags.includes("--sin-romper")) {
+    const br = `progress/breakreview_${f.name}.md`;
+    const txt = existsSync(br) ? readFileSync(br, "utf8") : "";
+    const verdict = txt.match(/Veredicto:\s*\**\s*(APROBADO|CAMBIOS)/i)?.[1]?.toUpperCase();
+    if (!verdict) throw new Error(`Falta el intento de romperlo en ${br} (subagentes sdd-breaker, varios ángulos, con "Veredicto: APROBADO" o "Veredicto: CAMBIOS"). Para saltarlo, decisión del dev: --sin-romper`);
+    if (verdict === "CAMBIOS") throw new Error(`Han roto la feature (${br}): vuelve a implementar con la prueba del fallo, --verify y repite.`);
+  }
+  if (spec.rules.require_proof && f.sdd !== false && !flags.includes("--sin-prueba")) {
+    const problems = validateProof(f);
+    if (problems.length) throw new Error(`Falta la prueba de que funciona:\n  - ${problems.join("\n  - ")}\nPara saltarla, decisión del dev: --sin-prueba`);
+  }
+  const open = readLessons().filter((l) => l.status === "abierta");
+  if (open.length) console.log(`⚠️  Lecciones abiertas (errores que aún se pueden repetir): ${open.map((l) => l.id).join(", ")} — docs/LESSONS.md`);
   if (f.test_amendments) console.log(`Enmiendas de tests congelados en esta feature: ${f.test_amendments} (detalle en progress/test-amendments_${f.name}.md).`);
   f.status = "done"; f.done_at = new Date().toISOString();
   saveSpec(spec);
@@ -516,7 +609,7 @@ function unpostpone(id) {
   console.log(`Feature ${id} reactivada → ${f.status}.`);
 }
 
-const USAGE = '(cualquier comando admite --confirmado "<lo que dijo el dev>")  Uso: node .harness/spec.mjs <interview|critique|answer|force-ready|approve|start|tests-ready|restore-tests|done|unshelve|unpostpone> <id>  |  critique <id> [--sellar]  |  test-support <id> <ruta>…  |  test-patterns <patrón>…  |  test-cmd "<glob>" "<cmd {files}>"  |  max-active <n>  |  amend-tests <id> "motivo"|--cerrar  |  scope <id> <ruta|glob>…  |  done <id> [--sin-revision]  |  shelve <id> "motivo"  |  postpone <id> "disparador"';
+const USAGE = '(cualquier comando admite --confirmado "<lo que dijo el dev>")  Uso: node .harness/spec.mjs <interview|critique|answer|force-ready|approve|start|tests-ready|restore-tests|done|unshelve|unpostpone> <id>  |  critique <id> [--sellar]  |  test-support <id> <ruta>…  |  test-patterns <patrón>…  |  test-cmd "<glob>" "<cmd {files}>"  |  max-active <n>  |  start <id> --objetivo "…" --hecho-cuando "…"  |  leccion "…" | leccion L<n> --check "…"  |  rule <clave> <valor>  |  amend-tests <id> "motivo"|--cerrar  |  scope <id> <ruta|glob>…  |  done <id> [--sin-revision]  |  shelve <id> "motivo"  |  postpone <id> "disparador"';
 const isMain = process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, "/").split("/").pop());
 // Decisiones del dev que puede ejecutar el agente tras preguntar y recibir un sí explícito: el agente pasa
 // --confirmado "<lo que dijo el dev>" y queda registrado en progress/dev-confirmations.md. Así el dev decide
@@ -541,7 +634,7 @@ if (isMain) {
   let parsed;
   try { parsed = extractConfirmation(process.argv.slice(2)); } catch (e) { console.error(`❌ ${e.message}`); process.exit(1); }
   const [cmd, id, ...rest] = parsed.argv;
-  const cmds = { interview, critique: (x) => critique(x, rest), "test-support": (x) => testSupport(x, rest), "test-patterns": (x) => testPatterns([x, ...rest]), "test-cmd": (x) => testCmd(x, rest.join(" ")), "max-active": setMaxActive, "amend-tests": (x) => amendTests(x, rest), scope: (x) => setScope(x, rest), answer, "force-ready": forceReady, approve, start, "tests-ready": testsReadyCmd, "restore-tests": restoreTests,
+  const cmds = { interview, critique: (x) => critique(x, rest), "test-support": (x) => testSupport(x, rest), "test-patterns": (x) => testPatterns([x, ...rest]), "test-cmd": (x) => testCmd(x, rest.join(" ")), "max-active": setMaxActive, leccion: (x) => lesson(x, rest), rule: (x) => setRule(x, rest.join(" ")), start: (x) => start(x, rest), "amend-tests": (x) => amendTests(x, rest), scope: (x) => setScope(x, rest), answer, "force-ready": forceReady, approve, "tests-ready": testsReadyCmd, "restore-tests": restoreTests,
     done: (x) => done(x, rest), shelve: (x) => shelve(x, rest.join(" ")), unshelve, postpone: (x) => postpone(x, rest.join(" ")), unpostpone };
   if (!cmds[cmd] || !id) { console.log(USAGE); process.exit(1); }
   try { cmds[cmd](id); } catch (e) { console.error(`❌ ${e.message}`); process.exit(1); }

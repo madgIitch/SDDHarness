@@ -44,9 +44,14 @@ function writeReview(task, attempts) {
     L.push("## Checkpoints — SDD", "", ...["requirements", "design", "tasks"].map((f) => `- [${existsSync(`${sd}/${f}.md`) ? "x" : " "}] ${sd}/${f}.md`));
     if (task.frozen_tests) L.push(`- [x] tests de aceptación en rojo y congelados (${Object.keys(task.frozen_tests).length})`);
     L.push("");
-    if (task.status === "review_pending") L.push("## Pendiente", "",
-      `- [ ] Revisión del diff con contexto limpio (rol \`.harness/roles/diff-reviewer.md\`) → \`progress/diffreview_${task.name}.md\``,
-      "- [ ] Smoke test humano", "");
+    if (task.status === "review_pending") {
+      const rules = loadSpec().rules;
+      L.push("## Pendiente", "",
+        `- [ ] Revisión del diff con contexto limpio (\`sdd-diff-reviewer\`) → \`progress/diffreview_${task.name}.md\``,
+        ...(rules.require_proof ? [`- [ ] Prueba usando la app (\`sdd-verifier\`) → \`progress/proof_${task.name}.md\``] : []),
+        ...(rules.break_review ? [`- [ ] Enjambre que intenta romperlo (\`sdd-breaker\`, varios en paralelo) → \`progress/breakreview_${task.name}.md\``] : []),
+        ...(!rules.require_proof ? ["- [ ] Smoke test humano"] : []), "");
+    }
   }
   if (!passed) L.push("## Detalle del fallo", "", "```", String(last?.failureOutput || "").slice(0, 2000), "```", "");
   writeFileSync(`${PDIR}/review_${task.name}.md`, L.join("\n") + "\n");

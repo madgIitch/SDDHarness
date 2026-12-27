@@ -18,6 +18,16 @@ Este repo usa un flujo SDD (Spec-Driven Development) controlado por `.harness/`.
 - Si un comando del harness dice «Estado guardado, pero NO se pudo commitear» (sale con código 3), **no lo repitas**: el cambio de estado ya está hecho. Ejecuta el commit que imprime. Antes de hacerlo, el harness ya reintentó unos segundos por si había otro git en marcha.
 - En Claude Code, el hook `.harness/hooks/guard.mjs` hace cumplir estas reglas mientras trabajas. Si te bloquea, no lo rodees: díselo al dev.
 
+## Cada corrección se convierte en un check
+
+Cuando el dev te corrija (o tú cometas un error que él tenga que señalar), no basta con arreglarlo:
+
+1. Ábrela como lección: `node .harness/spec.mjs leccion "<la corrección, en una frase>"`.
+2. Haz que **no se pueda repetir**, por este orden: cambia el código o el diseño para que no pueda pasar → regla de lint, test o regla del guard (y que el error diga qué usar en su lugar) → regla escrita en `docs/CONVENTIONS.md`. «Que lo vea un humano» no vale.
+3. Ciérrala con el check: `node .harness/spec.mjs leccion L<n> --check "<qué lo impide ahora>"`. Si el check no cabe en el scope de la feature actual, propón una feature `sdd:false` para él.
+
+`doctor` y `done` avisan de las lecciones abiertas.
+
 ## Roles (contexto limpio)
 
 Las fases críticas las hace un agente que **no ha visto** el trabajo anterior. En Claude Code son los subagentes `sdd-spec-critic`, `sdd-test-author` y `sdd-diff-reviewer` (en `.claude/agents/`); a cada uno se le pasa solo el id de la feature. En otros agentes, una sesión nueva con el prompt del rol y nada más.
@@ -30,6 +40,9 @@ Las fases críticas las hace un agente que **no ha visto** el trabajo anterior. 
 | Tests de aceptación | `sdd-test-author` · `.harness/roles/test-author.md` | `spec/<id>-<name>/`, `docs/` | la implementación |
 | Implementación | `.harness/roles/implementer.md` | spec, tests congelados | — |
 | Revisión del diff | `sdd-diff-reviewer` · `.harness/roles/diff-reviewer.md` | spec, diff | el razonamiento del implementador |
+| Prueba usando la app | `sdd-verifier` · `.harness/roles/verifier.md` | spec, `docs/FEATURE_MAP.md`, la app | la implementación |
+| Intentar romperlo (varios, en paralelo) | `sdd-breaker` · `.harness/roles/breaker.md` | spec, mapa, la app, el diff | el razonamiento del implementador |
+| Malas hierbas (rutina) | `sdd-weeder` · `.harness/roles/weeder.md` | `docs/LESSONS.md`, el código | — |
 
 ## Flujo
 
@@ -43,7 +56,7 @@ Las fases críticas las hace un agente que **no ha visto** el trabajo anterior. 
    - Como máximo 2 rondas (`rules.max_critique_rounds`). Después no se lanza otro crítico: pregunta al dev si sella la crítica y, si dice que sí, ejecuta `critique <id> --sellar --confirmado "…"`.
    - `node .harness/spec.mjs answer <id>` valida (determinista): dimensiones, scope, acceptance y crítica vigente, sin ❓ y con cada punto ligado a un criterio → `spec_ready`.
 2. **Aprobar** (decide el dev): enséñale el acceptance, el scope y las suposiciones ⚠️ y pregúntale si lo aprueba. Con un sí, `node .harness/spec.mjs approve <id> --confirmado "…"` escribe `spec/<id>-<name>/{requirements,design,tasks,critique}.md`.
-3. **Empezar**: `node .harness/spec.mjs start <id>` → `testing` (o `in_progress` si la feature no es test-first).
+3. **Empezar**: primero **repite el objetivo con tus palabras y di qué cuenta como hecho, con una prueba medible** («un chat de 2.000 mensajes abre en <100 ms, en vídeo, sin quitar tests»). Enséñaselo al dev; si está de acuerdo: `node .harness/spec.mjs start <id> --objetivo "…" --hecho-cuando "…" --confirmado "…"` → `testing` (o `in_progress` si la feature no es test-first). Queda en `spec/<id>-<name>/goal.md`.
 4. **Tests de aceptación** (subagente `sdd-test-author`)
    - Solo tests, al menos uno por criterio, etiquetados `[<id>/R<n>]` en el nombre (o `@req <id>/R<n>` en un comentario).
    - `node .harness/spec.mjs tests-ready <id>`: comprueba que solo se tocaron tests, que cada criterio tiene test y que **fallan** (rojo). Los congela → `in_progress`.
@@ -52,13 +65,22 @@ Las fases críticas las hace un agente que **no ha visto** el trabajo anterior. 
    - `node .harness/orchestrator.mjs --verify <id>`: gates; si pasan, commitea `feat(<name>)`, escribe `progress/` → `review_pending`. Si fallan, imprime el fallo y no cambia el estado.
    - Si un test congelado se tocó por error: `node .harness/spec.mjs restore-tests <id>`.
    - Si un test congelado **está mal**: si el arreglo **no cambia lo que el spec espera** (tipos, fixtures o datos de preparación, aserciones mal acotadas), arréglalo tú con una enmienda — `amend-tests <id> "motivo"` → corrige solo eso → `amend-tests <id> --cerrar` — y avisa al dev en una línea. Si cambiaría el resultado esperado, pregúntale con opciones. El diff de cada enmienda queda en `progress/test-amendments_<name>.md` y lo revisa `sdd-diff-reviewer`.
-6. **Revisar**
-   - Subagente `sdd-diff-reviewer` → `progress/diffreview_<name>.md` con `Veredicto: APROBADO` o `Veredicto: CAMBIOS`.
-   - Smoke test humano y `node .harness/spec.mjs done <id>` (`--sin-revision` solo por decisión del dev).
+6. **Revisar** (todo con agentes nuevos que no escribieron el código; lanza los que puedas en paralelo)
+   - `sdd-diff-reviewer` → `progress/diffreview_<name>.md` con `Veredicto: APROBADO` o `CAMBIOS`.
+   - Si `rules.require_proof`: `sdd-verifier` usa la app como un usuario (con `docs/FEATURE_MAP.md` y la herramienta de «Verificación» de `docs/CONVENTIONS.md`) → `progress/proof_<name>.md`, una prueba por criterio, artefactos en `.harness/proof/<name>/`.
+   - Si `rules.break_review`: varios `sdd-breaker`, uno por ángulo (build, usarlo todo, condiciones malas, leer el cambio) → `progress/breakreview_<name>.md`; si alguno lo rompe, `Veredicto: CAMBIOS` y vuelve a implementación con la prueba.
+   - Sin `require_proof`, smoke test humano. Después, `node .harness/spec.mjs done <id>` (con `--confirmado`). `--sin-revision`, `--sin-prueba` y `--sin-romper` solo por decisión del dev.
 
 Modo desatendido (secundario): `HARNESS_AGENT_CMD="<cli que lee el prompt por stdin>" node .harness/orchestrator.mjs` hace las mismas fases, cada una en un proceso nuevo con su rol. Árbol limpio obligatorio.
 
 `node .harness/orchestrator.mjs --dry-run` muestra la cola, lo que está en curso, dependencias, aprobaciones caducadas, apartadas y pospuestas.
+
+## Orden para escalar (no al revés)
+
+1. **Parar la sangría:** cada error repetido se bloquea con un check (lecciones).
+2. **Arrancar malas hierbas:** los agentes copian lo que ven; `sdd-weeder` quita de vez en cuando el código viejo que incumple las lecciones cerradas.
+3. **Que lo demuestre:** un agente usa la app y deja la prueba (`require_proof`), y otros intentan romperlo (`break_review`).
+4. **Solo entonces, más agentes en paralelo** (`max-active`). Empezar por el paso 4 solo produce basura más rápido.
 
 ## Apartar (`shelved`) y posponer (`postponed`)
 
@@ -80,8 +102,9 @@ Si un gate falla, `--verify` muestra las líneas de fallo y el final de la salid
 
 - `docs/`: memoria durable (arquitectura, convenciones, decisiones).
 - `spec/<id>-<name>/`: spec aprobado de cada feature.
-- `progress/`: `current.md`, `history.md`, `impl_<name>.md`, `review_<name>.md`, `diffreview_<name>.md`.
-- `.harness/harness-state.json`, `.harness/logs/` y `.harness/frozen/` son locales de la máquina y no se versionan.
+- `progress/`: `current.md`, `history.md`, `impl_<name>.md`, `review_<name>.md`, `diffreview_<name>.md`, `proof_<name>.md`, `breakreview_<name>.md`.
+- `docs/FEATURE_MAP.md`: lo que puede hacer un usuario y cómo comprobarlo. `docs/LESSONS.md`: correcciones convertidas en checks.
+- `.harness/harness-state.json`, `.harness/logs/`, `.harness/frozen/` y `.harness/proof/` son locales de la máquina y no se versionan.
 
 ## Ramas
 
