@@ -60,7 +60,7 @@ function doctor() {
   for (const l of [".harness/logs/", ".harness/frozen/", ".harness/harness-state.json"]) if (!gi.includes(l)) issues.push(`.gitignore sin ${l}`);
   const settings = existsSync(at(".claude/settings.json")) ? readFileSync(at(".claude/settings.json"), "utf8") : "";
   if (!settings.includes(".harness/hooks/guard.mjs")) issues.push("Hook guard de Claude Code no instalado (upgrade lo añade)"); else ok.push("hook guard instalado");
-  const agents = ["spec-critic", "test-author", "diff-reviewer"].filter((r) => !existsSync(at(`.claude/agents/sdd-${r}.md`)));
+  const agents = ["spec-critic", "test-author", "diff-reviewer", "verifier", "breaker", "weeder"].filter((r) => !existsSync(at(`.claude/agents/sdd-${r}.md`)));
   if (agents.length) issues.push(`Faltan subagentes de Claude Code: ${agents.map((r) => `sdd-${r}`).join(", ")} (upgrade los añade)`); else ok.push("subagentes sdd-* instalados");
   if (existsSync(at("HARNESS.md")) && !readFileSync(at("HARNESS.md"), "utf8").includes("sddharness:managed")) issues.push("HARNESS.md antiguo (no gestionado): upgrade lo guarda en docs/HARNESS.legacy.md");
 
@@ -84,6 +84,11 @@ function doctor() {
       }
     }
     ok.push(`${spec.features.length} features en spec.json`);
+    if (existsSync(at("docs/LESSONS.md"))) {
+      const open = [...readFileSync(at("docs/LESSONS.md"), "utf8").matchAll(/^## (L\d+) · [^·\n]+ · abierta/gm)].map((m) => m[1]);
+      if (open.length) issues.push(`Lecciones abiertas (errores que aún se pueden repetir): ${open.join(", ")} — conviértelas en un check`);
+    }
+    if (spec.rules?.require_proof && !existsSync(at("docs/FEATURE_MAP.md"))) issues.push("require_proof activo pero falta docs/FEATURE_MAP.md");
   }
   ok.forEach((m) => console.log(`  ✅ ${m}`));
   issues.forEach((m) => console.log(`  ⚠️  ${m}`));

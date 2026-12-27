@@ -81,10 +81,21 @@ interview → critique → (crítico con contexto limpio, dev decide los ❓) �
 | `node .harness/spec.mjs test-support <id> <ruta>…` | (dev) Fixtures que se pueden escribir en la fase de tests |
 | `node .harness/spec.mjs test-patterns "<patrón>"…` | (dev) Patrones extra que cuentan como test |
 | `node .harness/spec.mjs scope <id> <ruta\|glob>…` | (dev) Ajusta el scope de una feature aprobada sin reabrir la entrevista (queda en su `design.md`) |
+| `node .harness/spec.mjs leccion "…"` / `leccion L<n> --check "…"` | Corrección → check (`docs/LESSONS.md`) |
+| `node .harness/spec.mjs rule <clave> <valor>` | (dev) Cambia una regla de `spec.json` |
 | `node .harness/spec.mjs max-active <n>` | (dev) Cuántas features pueden estar abiertas a la vez |
 | `node .harness/spec.mjs test-cmd "<glob>" "<cmd {files}>"` | (dev) Con qué se ejecuta cada tipo de test (uno por lenguaje; `"*"` para todos) |
 | `node .harness/orchestrator.mjs --dry-run` | Cola, en curso, dependencias, caducadas, apartadas, pospuestas |
 | `shelve`/`unshelve`, `postpone`/`unpostpone` | Apartar o posponer (con motivo o disparador) |
+
+### Fábrica (inspirada en la charla de Lauren Tan, «All Code Is Slop (Except Mine)»)
+
+- **Objetivo con sus palabras** antes de empezar: `start` exige `--objetivo` y un `--hecho-cuando` medible → `spec/<id>-<name>/goal.md`.
+- **Cada corrección se convierte en un check:** `spec.mjs leccion "…"` la abre en `docs/LESSONS.md` y `leccion L<n> --check "…"` la cierra cuando un diseño, lint, test o regla del guard la hace imposible.
+- **Prueba usando la app** (`rules.require_proof`): `sdd-verifier` sigue `docs/FEATURE_MAP.md` y deja una prueba por criterio en `progress/proof_<name>.md`.
+- **Enjambre que intenta romperlo** (`rules.break_review`): varios `sdd-breaker`, uno por ángulo, → `progress/breakreview_<name>.md`.
+- **Malas hierbas:** `sdd-weeder` quita el código viejo que incumple las lecciones cerradas.
+- Repos nuevos: todo activo. Repos que actualizan: prueba y enjambre desactivados hasta tener mapa y herramienta de verificación (`spec.mjs rule require_proof true`).
 
 ### Decisiones del dev sin comandos
 
